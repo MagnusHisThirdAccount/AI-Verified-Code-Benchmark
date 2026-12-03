@@ -48,6 +48,7 @@ class RunResult:
     workspace: Path | None = None
     started_at: str = ""
     finished_at: str = ""
+    task_hash: str = ""                 # M4: Fingerprint des Task-Stands (Vergleichbarkeit)
 
     @property
     def total_tokens(self) -> int:

@@ -140,6 +140,7 @@ def load_all(verbose: bool = False) -> dict[str, tuple[TaskSpec, str]]:
             task = load_task(task_dir)
             task.validate()
             h = compute_task_hash(task_dir)
+            task.task_hash = h  # auf den Spec legen, damit run_loop ihn loggt
             suites = _suites_of(task_dir)
             sync_db(task, suites)
             registry[task.task_id] = (task, h)

@@ -813,6 +813,58 @@ fälschlich beide Tasks durchfallen lassen.
   Spalte), damit `freeze` nicht selbst neu beweisen muss. Aktuell: freeze (M4)
   ruft TaskCI live auf.
 
+---
+
+## 03.12.2026 (II) — M4: Campaigns & Freeze
+
+**Designentscheidung (aus der Format-Diskussion):** Vergleichbarkeit entsteht
+durch **Fixieren vor dem Lauf**, nicht durch Laufzeit-Generierung. Eine
+Campaign = benannter Satz eingefrorener `(task_id, task_hash)`-Paare; alle
+Modelle einer Campaign laufen auf byte-identischen Task-Ständen aus frischen
+Workspaces.
+
+### Schema-Erweiterung (`db.py`, Migration per `init_db`)
+
+```sql
+ALTER TABLE runs ADD COLUMN task_hash TEXT DEFAULT '';   -- pro Run geloggt
+CREATE TABLE campaigns (campaign_id TEXT PRIMARY KEY, name, toolchain, frozen_at);
+CREATE TABLE campaign_tasks (campaign_id, task_id, task_hash, PK(campaign_id, task_id));
+```
+
+`toolchain` = `gnatprove --version` beim Freeze (aktuell „FSF 16.1.0") —
+Ebene 3 der Rekonstruktion: dieselbe Aufgabe kann mit anderer GNATprove-Version
+rot sein, deshalb gehört die Toolchain zur Campaign.
+
+### CLI (`bench.cli`)
+
+```
+python -m bench.cli freeze spark_basic_v1 [--name …] [--tasks t1 t2] [--strict]
+python -m bench.cli campaigns
+```
+
+`freeze` ruft TaskCI **live** auf (Negativ: `--strict` bricht bei nicht
+approved Task mit Exit 1 ab — getestet mit sabotierter toy_increment-Referenz);
+nur approved Tasks werden eingefroren. Ohne `--tasks`: alle geladenen Tasks.
+
+### Datenfluss task_hash
+
+`registry.load_all()` setzt den Hash jetzt direkt auf den TaskSpec →
+`run_loop` übernimmt ihn in `RunResult.task_hash` → `db.start_run()` loggt
+ihn in `runs`. Damit ist jeder Run künftig seinem Task-Stand zugeordnet —
+Vergleichsfilter: `WHERE task_hash = (campaign-Hash)`.
+
+Erste Campaign angelegt: **`spark_basic_v1`** mit `toy_increment` +
+`demo_arrays_real`.
+
+### Offen (M5-Kandidaten)
+
+- Dashboard: Campaign-Auswahl beim Run-Start (`GET /api/campaigns`) und
+  Run-Historie nach Campaign filtern — aktuell CLI-only.
+- TaskCI-Status persistieren, damit freeze nicht live beweist (Runtime).
+- Hash-Differenzierung: bei Refreeze einer Campaign_ID mit anderen Hashes
+  wird kommentarlos überschrieben — ggf. warnen.
+- Erster echter Task: hashmap-Snapshot nach dem M2-Format.
+
 
 
 

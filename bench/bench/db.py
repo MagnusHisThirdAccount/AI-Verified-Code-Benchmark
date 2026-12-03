@@ -72,6 +72,18 @@ CREATE TABLE IF NOT EXISTS benchmark_tasks (
     task_id      TEXT NOT NULL REFERENCES tasks(task_id),
     PRIMARY KEY (benchmark_id, task_id)
 );
+CREATE TABLE IF NOT EXISTS campaigns (
+    campaign_id TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    toolchain   TEXT DEFAULT '',
+    frozen_at   TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS campaign_tasks (
+    campaign_id TEXT NOT NULL REFERENCES campaigns(campaign_id),
+    task_id     TEXT NOT NULL,
+    task_hash   TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, task_id)
+);
 """
 
 
@@ -91,6 +103,10 @@ def init_db() -> None:
         for col in ("llm_wall_s", "gnatprove_wall_s"):
             if col not in cols:
                 con.execute(f"ALTER TABLE cycles ADD COLUMN {col} REAL DEFAULT 0")
+        # M4: task_hash in runs nachziehen (Vergleichbarkeit von Runs)
+        run_cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
+        if "task_hash" not in run_cols:
+            con.execute("ALTER TABLE runs ADD COLUMN task_hash TEXT DEFAULT ''")
 
 
 def register_task(task) -> None:
@@ -209,17 +225,72 @@ def benchmark_overview() -> list[dict]:
 
 
 def start_run(run) -> None:
+    th = getattr(run, "task_hash", "") or ""
     try:
         with _conn() as con:
             con.execute(
                 """INSERT OR REPLACE INTO runs
-                   (run_id, task_id, model, success, reason, started_at, workspace)
-                   VALUES (?,?,?,?,?,?,?)""",
+                   (run_id, task_id, model, success, reason, started_at, workspace, task_hash)
+                   VALUES (?,?,?,?,?,?,?,?)""",
                 (run.run_id, run.task_id, run.model, 0, "",
-                 run.started_at, str(run.workspace) if run.workspace else None),
+                 run.started_at, str(run.workspace) if run.workspace else None, th),
             )
     except sqlite3.Error:
         pass
+
+
+# ===== M4: Campaigns (eingefrorene Task-Staende fuer vergleichbare Runs) =====
+
+def freeze_campaign(campaign_id: str, name: str | None,
+                    entries: list[tuple[str, str]], toolchain: str = "") -> None:
+    """Campaign anlegen: Liste von (task_id, task_hash) einfrieren.
+
+    Idempotent bei gleicher campaign_id NICHT: absichtlich INSERT, damit ein
+    versehentliches Refreeze mit geaenderten Hashes sofort faelschlich laeuft.
+    Bei gleichem Inhalt ist INSERT OR REPLACE unproblematisch.
+    """
+    try:
+        with _conn() as con:
+            con.execute(
+                """INSERT INTO campaigns (campaign_id, name, toolchain)
+                   VALUES (?,?,?)
+                   ON CONFLICT(campaign_id) DO UPDATE SET
+                     name=excluded.name, toolchain=excluded.toolchain""",
+                (campaign_id, name or campaign_id, toolchain),
+            )
+            con.execute(
+                "DELETE FROM campaign_tasks WHERE campaign_id=?", (campaign_id,))
+            con.executemany(
+                """INSERT INTO campaign_tasks (campaign_id, task_id, task_hash)
+                   VALUES (?,?,?)""",
+                [(campaign_id, tid, th) for tid, th in entries],
+            )
+    except sqlite3.Error:
+        pass
+
+
+def campaign_overview() -> list[dict]:
+    """Alle Campaigns mit ihren Tasks + Hash-Kuerzel (fuer CLI/Dashboard)."""
+    try:
+        with _conn() as con:
+            crows = con.execute(
+                "SELECT campaign_id, name, toolchain, frozen_at FROM campaigns "
+                "ORDER BY frozen_at DESC").fetchall()
+            trows = con.execute(
+                "SELECT campaign_id, task_id, task_hash FROM campaign_tasks "
+                "ORDER BY task_id").fetchall()
+        by_c: dict[str, list] = {}
+        for t in trows:
+            by_c.setdefault(t["campaign_id"], []).append(
+                {"task_id": t["task_id"], "task_hash": t["task_hash"]})
+        return [
+            {"campaign_id": c["campaign_id"], "name": c["name"],
+             "toolchain": c["toolchain"], "frozen_at": c["frozen_at"],
+             "tasks": by_c.get(c["campaign_id"], [])}
+            for c in crows
+        ]
+    except sqlite3.Error:
+        return []
 
 
 def record_cycle(run, rec) -> None:

@@ -35,6 +35,77 @@ def _cmd_list_tasks(args) -> int:
     return 0
 
 
+def _cmd_freeze(args) -> int:
+    """Campaign anlegen: nur TaskCI-approved Tasks sind freezefaehig."""
+    import subprocess
+    from bench.tasks.registry import load_all
+    from bench.tasks.ci import verify_task
+    from bench.tasks.registry import TASKS_DIR, compute_task_hash
+    from bench import db
+
+    loaded = load_all()
+    if args.tasks:
+        missing = [t for t in args.tasks if t not in loaded]
+        if missing:
+            print(f"FEHLER: unbekannte Tasks: {missing}")
+            return 1
+        selected = {t: loaded[t] for t in args.tasks}
+    else:
+        selected = loaded
+
+    # TaskCI live pruefen (Doku-M3-Ausblick: spaeter persistierten Status nutzen)
+    entries = []
+    rejected = []
+    for tid, (spec, _h) in sorted(selected.items()):
+        rep = verify_task(TASKS_DIR / tid)
+        if rep.status == "approved":
+            entries.append((tid, spec.task_hash))
+            print(f"  ✓ {tid} ({spec.task_hash[:12]}...)")
+        else:
+            rejected.append(tid)
+            print(f"  ✗ {tid}: NOT approved:")
+            for p in rep.problems:
+                print(f"      - {p}")
+    if rejected and args.strict:
+        print(f"\nAbgebrochen: {len(rejected)} Task(s) nicht approved.")
+        return 1
+    if not entries:
+        print("Nichts zu freezen (keine approved Tasks).")
+        return 1
+
+    try:
+        tc = subprocess.run([_gnatprove_bin(), "--version"],
+                             capture_output=True, text=True, timeout=30)
+        toolchain = (tc.stdout + tc.stderr).strip().splitlines()[0] if (tc.stdout or tc.stderr) else ""
+    except Exception:
+        toolchain = ""
+
+    db.freeze_campaign(args.campaign_id, args.name, entries, toolchain)
+    print(f"\nCampaign '{args.campaign_id}' "
+          f"({args.name or args.campaign_id}) mit {len(entries)} Task(s) eingefroren.")
+    print(f"Toolchain: {toolchain or '(unbekannt)'}")
+    return 0
+
+
+def _gnatprove_bin() -> str:
+    from bench.verify.gnatprove import find_gnatprove
+    return find_gnatprove()
+
+
+def _cmd_campaigns(args) -> int:
+    from bench import db
+    camps = db.campaign_overview()
+    if not camps:
+        print("(keine Campaigns)")
+        return 1
+    for c in camps:
+        print(f"{c['campaign_id']}  \"{c['name']}\"  frozen={c['frozen_at']}")
+        print(f"    toolchain: {c['toolchain'] or '-'}")
+        for t in c["tasks"]:
+            print(f"    - {t['task_id']:24s} hash={t['task_hash'][:12]}...")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bench", description="Bench-CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -49,6 +120,19 @@ def main(argv: list[str] | None = None) -> int:
 
     p_list = sub.add_parser("list-tasks", help="geladene Tasks auflisten")
     p_list.set_defaults(func=_cmd_list_tasks)
+
+    p_freeze = sub.add_parser(
+        "freeze", help="Campaign anlegen (nur TaskCI-approved Tasks)")
+    p_freeze.add_argument("campaign_id", help="z.B. spark_basic_v1")
+    p_freeze.add_argument("--name", default=None, help="lesbarer Name")
+    p_freeze.add_argument("--tasks", nargs="*", default=None,
+                          help="bestimmte Tasks (Default: alle approved)")
+    p_freeze.add_argument("--strict", action="store_true",
+                          help="abbrechen, wenn ein Task nicht approved ist")
+    p_freeze.set_defaults(func=_cmd_freeze)
+
+    p_camp = sub.add_parser("campaigns", help="eingefrorene Campaigns anzeigen")
+    p_camp.set_defaults(func=_cmd_campaigns)
 
     args = parser.parse_args(argv)
     return args.func(args)
