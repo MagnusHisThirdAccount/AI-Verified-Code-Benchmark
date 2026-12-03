@@ -1,0 +1,14 @@
+{
+  "task_id": "hashmap_fnv64",
+  "subject": "hashmap",
+  "mode": "A",
+  "repo_url": "/home/magnus/Desktop/Masterprojekt/experimental-agentic-verified-software/hashmap",
+  "upstream_commit": "abc5a47",
+  "protected_files": ["fnv_1a_64.ads"],
+  "gates": ["prove"],
+  "max_cycles": 10,
+  "gpr": "hashmap_fnv64.gpr",
+  "expected_stub_vcs": ["fnv_1a_64.ads"],
+  "description": "FNV-1a 64-Bit-Hashfunktion fuer Byte-Arrays beweisbar implementieren (AoRTE, Overflow-Checks bei der Prime-Multiplikation).",
+  "suites": ["spark_basic"]
+}

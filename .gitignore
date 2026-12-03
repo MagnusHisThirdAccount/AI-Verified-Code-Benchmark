@@ -8,4 +8,5 @@ bench/out/
 bench/dashboard.html
 paper/
 */out/
+bench/secrets.sh
 experimental-agentic-verified-software/

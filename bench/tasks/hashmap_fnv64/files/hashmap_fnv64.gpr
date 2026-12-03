@@ -1,0 +1,20 @@
+project Hashmap_Fnv64
+is
+   for Object_Dir use "out";
+
+   for Source_Dirs use (".");
+
+   package Compiler is
+      for Switches ("Ada") use
+        ("-gnatwa", "-gnatw.X", "-gnaty-S", "-Wno-inline", "-gnatwe")
+        & ("-fstack-usage")
+        & ("-gnatp")
+        & ("-O2")
+        & ("-gnat2022")
+        & ("-gnatwJ")
+        & ("-fno-omit-frame-pointer")
+        & ("-gnatR3s");
+      for Local_Configuration_Pragmas use "gnat.adc";
+   end Compiler;
+
+end Hashmap_Fnv64;

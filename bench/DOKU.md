@@ -911,6 +911,65 @@ serverseitiger Absicherung gegen Aufgaben-Drift.
   in DB vorhanden; Auswertung aktuell via SQL/CLI möglich).
 - Dashboard-Test mit echtem Browser-Rendering (statisch geprüft, nicht live).
 
+---
+
+## 03.12.2026 (IV) — Erster echter Upstream-Task: `hashmap_fnv64` + Campaign v2
+
+**Dritter Task** nach dem M2-Format, erste echte Extraktion aus Tobias'
+hashmap-Projekt (Upstream `abc5a47`), damit **Campaign `spark_basic_v2`**
+mit 3 Aufgaben.
+
+### Der Task
+
+FNV-1a-64-Hashfunktion (`fnv_1a_64.adb` aus `hashmap/src`). Was zunächst
+nach „Body abschneiden, fertig" aussah, entpuppte sich als Lehrstück —
+**TaskCI hat exakt das abgefangen, wofür sie gebaut wurde**:
+
+1. **Vakuum-Erkennung im_realen Fall:** Der Original-Spec hat *keine*
+   Contracts auf `Hash`. Ohne Post ist jeder Body formal gleichwertig —
+   der erste Stub (`return Basis`) war „vollständig grün" und scheiterte
+   korrekt am Amber-Check („Aufgabe zu trivial oder falsch gestubbt").
+   Genau der „falsche Spezifikation"-Fall aus der TaskCI-Design-Diskussion.
+2. **Upstream-gnat.adc wirkungslos für den Zweck:** Das Original setzt
+   `Assertion_Policy (Post => Ignore, ...)` — damit wäre auch eine
+   ergänzte Post witzlos (Vakuum). Task-ADC deshalb `SPARK_Mode (On);`.
+3. **Hash(String)-Wrapper entfernt:** Original nutzt `Import/Address`-
+   Trick mit `SPARK_Mode => Off` — per Definition nicht beweisbar.
+
+**Bewusste Benchmark-Erweiterung** (dokumentiert in `extraction.md`):
+Funktionale Spezifikation als Ghost-Expression-Functions
+(`FNV_1a` vorwärts-rekursiv über die Bytes + `FNV_1a_Total` mit Leerfall)
+und `Post => Hash'Result = FNV_1a_Total (Bytes)`. Die Referenzlösung
+(Original-Loop + `Loop_Invariant (Result = FNV_1a (Bytes, I - 1))`) ist
+damit vollständig beweisbar — **aber nur mit der Invariante**: Ohne sie
+läuft der Prover in Timeouts (_medium: postcondition might fail — time
+limit_). Das ist der Schwierigkeitskern, den der Agent finden muss.
+
+**Technische Hürde unterwegs:** Erste Variante mit Storage_Array +
+Slice-Rekursion (`FNV_1a (S (S'First .. S'Last - 1))`) klemmte an (a)
+Storage_Offset/Universal-Integer-Operator-Konflikten und (b) Prover-
+Timeouts auf Slice-Induktion. Lösung: eigener Index-Typ
+(`Byte_Index is range 1 .. 2**12`, Byte_Array über Interfaces.Unsigned_8)
+mit vorwärts-Rekursion über `(S, J - 1)` statt Slices. Interessante
+Erkenntnis für die Thesis: funktionale Specs über unbegrenzte Indizes
+sind automatisiert kaum beweisbar, beschränkte Indizes + Ghost-
+Zählfunktionen schon.
+
+### Stand
+
+```
+✓ demo_arrays_real   APPROVED
+✓ hashmap_fnv64      APPROVED   ← neu
+✓ toy_increment      APPROVED
+
+Campaign spark_basic_v2 (frozen 15:26, FSF 16.1.0):
+  demo_arrays_real, hashmap_fnv64, toy_increment
+```
+
+Dashboard zeigen die Campaign v2 jetzt im Dropdown; Runs damit sind
+Hash-gesichert vergleichbar (Drift → 409).
+
+
 
 
 
