@@ -1,0 +1,29 @@
+{
+  "task_id": "hashmap_pool_store",
+  "subject": "hashmap",
+  "mode": "A",
+  "repo_url": "/home/magnus/Desktop/Masterprojekt/experimental-agentic-verified-software/hashmap",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "pools.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "pool_task.gpr",
+  "expected_stub_vcs": [
+    "pools.ads",
+    "pools.adb",
+    "spark-containers-functional-maps.ads",
+    "spark-containers-functional-sets.ads",
+    "spark-containers-functional-vectors.ads",
+    "spark-containers-parameter_checks.adb",
+    "spark-containers-parameter_checks.ads"
+  ],
+  "suites": [
+    "spark_basic"
+  ],
+  "description": "Store: Freelist-Allokation (3 Kernzeilen) + korrekter Store_Lemma-Aufruf im bewaehrten Beweisgeruest.",
+  "max_cycles": 12,
+  "prove_level": 3
+}

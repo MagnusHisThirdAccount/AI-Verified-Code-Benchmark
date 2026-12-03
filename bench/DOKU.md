@@ -1018,21 +1018,79 @@ als beim FNV-Task (kein eigener Spec-Entwurf, kein ADC-Konflikt).
 ignoriert? Doch: generated Report → .gitignore ergänzt? Nein — bewusst
 committet als dokumentierter Stand der Kandidatensuche).
 
+## 03.12.2026 (VI) — M7: Drei Pool-Tasks (`Is_Full`, `Get`, `Store`) — Option-1-Design + SPARKlib-Whitelist + `prove_level`
 
+**Ziel:** Drei echte Upstream-Tasks aus `hashmap/src/pools.ads|adb` (Dross & Moy-Stil:
+konkrete Freelist-Implementierung + abstraktes Ghost-Modell `Model (Pool)` =
+Used-Map + Free-Sequenz). Erstmals Option-1-Design („Lemma-Geruest drinlassen"):
+Der Agent arbeitet *in* bestehender Beweisinfrastruktur statt sie zu rekonstruieren.
 
+### Task-Uebersicht (Schwierigkeitsgradient leicht → mittel)
 
+| Task | Gestubbtes Subprogramm | Besonderheit |
+|---|---|---|
+| `hashmap_pool_isfull` | `Is_Full`: `is (Pool.First not in Index_Type)` → `is (False)` | Einzeiler, aber Post haengt am funktionalen Modell |
+| `hashmap_pool_get` | `Get`: liefert `Pool.Cells (Index).Elem` → `Pool.Cells (Pool.First).Elem` | Plausibel klingender, aber falscher Stub |
+| `hashmap_pool_store` | `Store`: 3 konkrete Mutationzeilen entfernt, `Store_Lemma`-Aufruf + `Old_Pool`-Ghost-Snapshot bleiben | Mittelschwer: Agent muss Mutation *und* Lemma-Verkabelung einpassen |
 
+Alle drei: `pools.ads` + `pools.adb` 1:1 aus dem Upstream (Tobias' Contracts +
+Ghost-Modell sind die ground truth — kein selbst geschriebener Spec noetig),
+genau EIN Subprogramm pro Task gestubbt, komplette Lemma-Infrastruktur
+(`Store_Lemma`, `Set_Lemma`, `Free_Lemma`, `Empty_Valid_Lemma`) bleibt im Body.
 
+### Drei Fallstricke beim Schneiden (alle geloest, alle lehrreich)
 
+1. **SPARKlib-Abhaengigkeit:** `Pools` ist generisch und benoetigt
+   `SPARK.Containers.Functional.{Maps,Sets,Vectors,Base}` + `SPARK.Big_Integers`.
+   Die Upstream-`sparklib.gpr` schliesst per Blacklist aus; fuer den Benchmark
+   wurde das zu einer echten **Whitelist** invertiert: Skript berechnet die
+   transitive Huelle der `with`-Abhaengigkeiten (plus `.adb`-Pendants und —
+   wichtig! — die *Parent-Specs* der Kind-Packages, die Ada implizit braucht:
+   `spark-containers-functional.ads`, und transitiv `...functional-holder.ads`,
+   weil `Base` privat von `Holder` abhaengt). Ergebnis: 17 statt 117 Dateien
+   im Beweiskontext → GNATprove 39 s/Run statt Timeout. Die Whitelist-GPR
+   liegt pro Task in `files/sparklib.gpr` (generiert, im Git versioniert).
+2. **Beweislevel:** Tobias' Original ist laut README mit 0 unproved VCs gruen —
+   aber NICHT auf GNATprove-Level 2 (Harness-Default): ein `Store_Lemma`-VC
+   (`Aux`-Aufruf, `Contains (S, I)`) bleibt unproved. Level 3 reicht.
+   → Neues Manifest-Feld **`prove_level`** (default: Harness-Default 2),
+   durchgereicht: Registry → TaskSpec → Agent-Loop *und* TaskCI. Tasks
+   definieren damit selbststaendig, auf welchem Level sie gruen sein muessen.
+   (Die drei Pool-Tasks: `prove_level: 3`.)
+3. **Generic-Instanziierung:** GNATprove beweist generische Bodies pro Instanz;
+   mit Tobias' Produktionsparametern (2**20 Zellen) unbrauchbar fuer den
+   Benchmark. Pro Task liegt `pool_instance.ads` bei (16 Zellen, Integer) —
+   dokumentierte Abweichung in `extraction.md`.
 
+### Code-Aenderungen
 
+- `bench/models/task.py`: `TaskSpec.prove_level: int | None`
+- `bench/tasks/registry.py`: Laedt `prove_level` aus dem Manifest
+- `bench/agent/loop.py`: Nutzt `task.prove_level or cfg.gnatprove_level`
+- `bench/tasks/ci.py`: `_prove()` nutzt `task.prove_level or 2`
+- `bench/tasks/hashmap_pool_{isfull,get,store}/`: 3 neue Task-Verzeichnisse
+  (Manifest + files/ + solution/ + extraction.md)
 
+### TaskCI-Ergebnis: 3/3 APPROVED
 
+Erster Lauf schlug korrekt am AMBER-Check an — mit einem neuen Lern: Bei
+generischen Tasks **wellt der kaputte Stub durch die Instanziierung**.
+Unproved VCs entstehen nicht nur in der Contract-Datei (`pools.ads`),
+sondern auch in `pools.adb` (`Model (Pool)` haengt vom gestubbten Subprogramm
+ab) und in den instanziierten SPARK-Containern. Loesung: `expected_stub_vcs`
+listet den vollen Ripple-Bereich (7 Dateien) statt nur der Contract-Datei.
+Begruendung, warum das legitim ist: Der GRUEN-Check zeigt, dass die
+Referenzloesung *alle* diese VCs beweist — wer den Stub korrekt fuellt,
+bringt alle gleichzeitig zum Schweigen. Das Lern (drei Iterationen) haengt
+je Task auch in `extraction.md`.
 
+Gesamtergebnis: GRUEN (Level 3, Referenz komplett bewiesen), AMBER (Stub
+kompiliert + scheitert gezielt im erlaubten Ripple-Bereich), 3/3 approved
+(~40 s pro GNATprove-Run, Gesamtlauf ~11 min fuer 3 Tasks x 3 Checks).
 
+### Offene Punkte
 
-
-
-
-
-
+- `prove_level` ist ein Trade-off: hoeherer Level = mehr Rechenzeit pro Zyklus
+  im Agent-Run; ggf. spaeter pro Campaign zentral konfigurieren
+- Mode-B-Varianten (Prosa-Spec statt SPARK-Spec sichtbar) fuer die Pool-Tasks
+  denkbar — `Get`/`Is_Full` als Kandidaten

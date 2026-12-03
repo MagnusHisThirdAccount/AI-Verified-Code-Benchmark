@@ -111,6 +111,7 @@ def load_task(task_dir: Path) -> TaskSpec:
         gpr=manifest.get("gpr", "toy.gpr"),
         description=manifest.get("description"),
         upstream_commit=manifest.get("upstream_commit"),
+        prove_level=manifest.get("prove_level"),
         solution_dir=(task_dir / "solution") if (task_dir / "solution").is_dir() else None,
     )
 

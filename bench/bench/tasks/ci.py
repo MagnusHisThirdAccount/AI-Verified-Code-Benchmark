@@ -59,7 +59,8 @@ def _copy_overlay(src: Path, ws: Path) -> None:
 
 
 def _prove(spec, ws: Path) -> "gp.ProveResult":
-    return gp.run_gnatprove(gpr=spec.gpr, workdir=ws)
+    lvl = getattr(spec, "prove_level", None) or 2
+    return gp.run_gnatprove(gpr=spec.gpr, workdir=ws, level=lvl)
 
 
 def verify_task(task_dir: Path) -> TaskCIReport:

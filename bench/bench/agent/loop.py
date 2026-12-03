@@ -190,8 +190,9 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
         # GNATprove (Feingate)
         _publish_state(run, task, "gnatprove")
         t_gp0 = time.perf_counter()
+        _lvl = getattr(task, "prove_level", None) or cfg.gnatprove_level
         result = gp.run_gnatprove(
-            ws, gpr=task.gpr, level=cfg.gnatprove_level, jobs=cfg.jobs
+            ws, gpr=task.gpr, level=_lvl, jobs=cfg.jobs
         )
         rec.gnatprove_wall_s = time.perf_counter() - t_gp0
         rec.open_vcs = result.open_vcs

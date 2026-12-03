@@ -30,6 +30,7 @@ class TaskSpec:
     solution_dir: Path | None = None  # Referenzloesung (nie Teil des Agent-Workspace!)
     description: str | None = None    # Kurzbeschreibung fuer Dashboard/Reports
     upstream_commit: str | None = None  # Herkunfts-Commit (Tobias' Repo)
+    prove_level: int | None = None      # GNATprove-Level (None = Harness-Default 2)
 
     def validate(self) -> None:
         assert self.task_id and self.subject, "task_id/subject fehlen"
