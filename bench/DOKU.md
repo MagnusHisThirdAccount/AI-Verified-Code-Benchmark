@@ -772,6 +772,48 @@ Anfangs war das Upstream-Repo versehentlich als Gitlink (160000) committed
   Tabellen, `bench freeze`, Toolchain-Logging (`gnatprove --version`).
 - **Erster echter Task:** hashmap-Extraktion nach genau diesem Format.
 
+---
+
+## 03.12.2026 — M3: TaskCI (grün/amber/rot) + Bench-CLI
+
+**Zweck:** Automatische Prüfung, dass ein Task-Verzeichnis ein *lösbarer*
+Benchmark-Task ist — bevor OpenRouter-Kredite in sinnlose Zyklen verbrannt
+werden. Nur approved Tasks sind später freezefähig (M4).
+
+### `bench/tasks/ci.py` — drei Checks, jeweils in frischem Temp-Workspace
+
+| Check | Setup | Erwartung | Fängt ab |
+|---|---|---|---|
+| **GRÜN** | `files/` + `solution/` | gnatprove: 0 unproved, compile_ok | kaputte/nicht beweisbare Referenz („falsche Spezifikation") |
+| **AMBER** | `files/` (Stub) | kompiliert, ≥1 unproved VC, kein „no checks generated", unproved VCs nur in `expected_stub_vcs`-Dateien | vergessene Abhängigkeiten (Build-Fail), Vakuum-Grün, zu aggressiv geschnittener Kontext |
+| **ROT** | `files/` + `broken_solution/` (optional) | muss scheitern | Gate-Blindheit (Falschlösung, die das Gate nicht bemerkt) |
+
+**Wichtige Erkenntnis beim ersten echten Lauf:** GNATprove meldet unproved
+Pre/Post-VCs am **Ort des Contracts** (also in der `.ads`), nicht im Body —
+`expected_stub_vcs` muss daher die *Spec-Dateien* enthalten (`toy.ads`,
+`array_utils.ads`), nicht die Stubs. Erste Version hatte `.adb` erwartet und
+fälschlich beide Tasks durchfallen lassen.
+
+**Negativtests bestanden** (Ad-hoc mit manipulierten Kopien von `toy_increment`):
+- Referenz mit `X := X + 2` → CI: failed, „GRÜN fehlgeschlagen … (proved=1, unproved=2)"
+- Stub durch Lösung ersetzt → CI: failed, „AMBER … bereits vollständig grün"
+
+### `bench/cli.py` — Konsolen-Entrypoint
+
+```
+.venv/bin/python -m bench.cli verify-tasks [--pattern X] [--json]   # Exit 0 = alle approved
+.venv/bin/python -m bench.cli list-tasks                            # geladene Tasks + Hash-Kürzel
+```
+
+### Offene Punkte (nicht vergessen!)
+
+- `demo_arrays_real`: `expected_stub_vcs` ist mit `array_utils.ads` gesetzt —
+  bitte bei neuen Tasks direkt an die Contract-Dateien denken.
+- TaskCI-Status könnte später persistiert werden (z. B. `tasks.ci_status`-
+  Spalte), damit `freeze` nicht selbst neu beweisen muss. Aktuell: freeze (M4)
+  ruft TaskCI live auf.
+
+
 
 
 

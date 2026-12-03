@@ -3,10 +3,19 @@
   "subject": "toy_spark",
   "mode": "A",
   "repo_url": "",
-  "protected_files": ["toy.ads"],
-  "gates": ["prove"],
+  "protected_files": [
+    "toy.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
   "max_cycles": 8,
   "gpr": "toy.gpr",
   "description": "Increment (Post-Contract, AoRTE) implementieren, bis GNATprove gruen meldet.",
-  "suites": ["spark_basic"]
+  "suites": [
+    "spark_basic"
+  ],
+  "expected_stub_vcs": [
+    "toy.ads"
+  ]
 }
