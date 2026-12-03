@@ -689,6 +689,90 @@ Bidirektional-Loop, der auch immer da ist und nur „heiss" wird.
 JS: `abortArrow.style.display = ...` → `classList.toggle("failed", ...)`.
 CSS: neue Regeln `#pipe-abort-arrow(.failed)` / `#pipe-abort-label(.failed)`.
 
+---
+
+## 02.12.2026 — M2: Deklaratives Task-Format + Registry-Loader
+
+**Designentscheidung:** Aufgaben leben ab jetzt nicht mehr als Python-Writer
+(`examples/*/task_files.py`), sondern als **deklarative Task-Verzeichnisse**.
+Damit sind Tasks reine Daten (diffbar, teilbar, von Hand editierbar), und ein
+einziger generischer Loader ersetzt die pro-Aufgabe-Writer.
+
+### Task-Verzeichnisformat (`bench/tasks/<task_id>/`)
+
+```
+bench/tasks/toy_increment/
+├── task.json       ← Manifest (feldweise → TaskSpec, s.u.)
+├── files/          ← Workspace-Vorlage (kommt 1:1 in den Run-Workspace)
+├── solution/       ← Referenzlösung (NIEMALS in den Agent-Workspace!)
+├── spec.md         ← nur Mode B: Prosaspec
+└── extraction.md   ← optional: wie der Task aus dem Upstream-Repo geschnitten wurde
+```
+
+**Manifest-Felder (`task.json`):**
+
+| Feld | Typ | Pflicht | Bedeutung |
+|---|---|---|---|
+| `task_id` | str | ✓ | == Verzeichnisname |
+| `subject` | str | – | Gruppierung (Legacy) |
+| `mode` | A/B | – | A = Spec sichtbar/geschützt, B = Prosaspec (`spec.md`) |
+| `protected_files` | [str] | – | Checksummen-überwachte Dateien |
+| `max_cycles` | int | – | Default 10 |
+| `gpr` | str | – | Projektdatei für GNATprove |
+| `description` | str | – | Kurzbeschreibung (Dashboard/Report) |
+| `repo_url` | str | – | Upstream-Herkunft (Info) |
+| `upstream_commit` | str | – | Tobias'-Repo-Commit, aus dem geschnitten wurde |
+| `suites` | [str] | – | Benchmark-Suites, in denen der Task läuft (→ DB-Sync) |
+| `writer` | str | – | Legacy-Ausnahme: `"modul:attr"` für Writer-basierte Tasks |
+
+### Loader (`bench/tasks/registry.py`)
+
+- `load_all()` scannt `bench/tasks/*/task.json`, validiert (task_id ==
+  Verzeichnisname, Mode B braucht `spec.md`, `files/` muss existieren),
+  baut TaskSpecs mit **generischem Copy-Writer** (`files/` → Workspace,
+  `shutil.copytree`) und synchronisiert DB (`register_task` +
+  Suite-Zuordnung aus `suites`).
+- **Task-Hash** (`compute_task_hash`): SHA-256 über `task.json` + sortierte
+  Dateien aus `files/`, `solution/`, `spec.md`. Wirkt als **Fingerprint**
+  für Vergleichbarkeit/Integrität (zwei Runs mit gleichem Hash liefen über
+  identische Inhalte) — ausdrücklich KEIN RNG-Seed.
+- Invalid-Tasks werden **mit Warnung übersprungen** (Entscheidung: laden mit
+  Warnung; strenge Prüfung übernimmt später TaskCI/freeze).
+- `dashboard.py`: `_TASK_BUILDERS` wird beim Import aus der Registry gefüllt;
+  `_register_builtin_tasks()` ist damit ersetzt. Alte `examples/`-Writer
+  bleiben als Referenz/Smoke-Tests erhalten.
+
+### Migration (beide Tasks bestätigt)
+
+`toy_increment` + `demo_arrays_real` wurden von den Writer-Strings in
+Verzeichnisse migriert (byte-identisch, per Script aus den alten Modulen
+extrahiert). End-to-End-Verifikation mit GNATprove 16.1:
+
+| Task | Solution | Stub |
+|---|---|---|
+| `toy_increment` | 3 proved / 0 unproved | kompiliert, 1 unproved |
+| `demo_arrays_real` | 17 proved / 0 unproved | kompiliert, 3 unproved |
+
+### Git (Repo-Init `Masterprojekt`)
+
+Erstmalige Versionierung des gesamten Projekts. `.gitignore`: `.venv/`,
+`bench.db*`, `state.json`, `results/`, `out/`, `dashboard.html`, `paper/` —
+und **`experimental-agentic-verified-software/`** (Tobias' Upstream-Clone
+bleibt unversioniert; er wird nur gelesen. Die versionierte Wahrheit sind
+die Snapshots in `bench/tasks/` mit `upstream_commit` als Provenance).
+Anfangs war das Upstream-Repo versehentlich als Gitlink (160000) committed
+— entfernt, das war ein kaputter Pseudo-Submodule-Eintrag.
+
+### Ausblick (noch offen, beschlossen)
+
+- **TaskCI** (Phase 3): `verify_task()` mit grün/amber/rot-Checks
+  (Solution grün, Stub kompiliert+failt gezielt, optional Broken-Variante
+  rot), CLI `bench verify-tasks`. Nur approved Tasks sind freezefähig.
+- **Campaigns** (Phase 4): `runs.task_hash`-Spalte, `campaigns`/`campaign_tasks`-
+  Tabellen, `bench freeze`, Toolchain-Logging (`gnatprove --version`).
+- **Erster echter Task:** hashmap-Extraktion nach genau diesem Format.
+
+
 
 
 
