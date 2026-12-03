@@ -15,6 +15,7 @@ class RunConfig:
     gnatprove_level: int = 2
     jobs: int = 4
     prover_endpoint: str = "local"    # "local" | "ssh://user@host" (M2)
+    campaign_id: str = ""              # M5: Campaign-Kontext des Runs
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -49,6 +50,7 @@ class RunResult:
     started_at: str = ""
     finished_at: str = ""
     task_hash: str = ""                 # M4: Fingerprint des Task-Stands (Vergleichbarkeit)
+    campaign_id: str = ""               # M5: Campaign, in deren Rahmen der Run lief
 
     @property
     def total_tokens(self) -> int:

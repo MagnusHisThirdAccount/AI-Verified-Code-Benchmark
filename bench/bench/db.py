@@ -107,6 +107,9 @@ def init_db() -> None:
         run_cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
         if "task_hash" not in run_cols:
             con.execute("ALTER TABLE runs ADD COLUMN task_hash TEXT DEFAULT ''")
+        # M5: campaign_id in runs nachziehen (Zuordnung zum eingefrorenen Satz)
+        if "campaign_id" not in run_cols:
+            con.execute("ALTER TABLE runs ADD COLUMN campaign_id TEXT DEFAULT ''")
 
 
 def register_task(task) -> None:
@@ -226,17 +229,31 @@ def benchmark_overview() -> list[dict]:
 
 def start_run(run) -> None:
     th = getattr(run, "task_hash", "") or ""
+    cid = getattr(run, "campaign_id", "") or ""
     try:
         with _conn() as con:
             con.execute(
                 """INSERT OR REPLACE INTO runs
-                   (run_id, task_id, model, success, reason, started_at, workspace, task_hash)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                   (run_id, task_id, model, success, reason, started_at, workspace, task_hash, campaign_id)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (run.run_id, run.task_id, run.model, 0, "",
-                 run.started_at, str(run.workspace) if run.workspace else None, th),
+                 run.started_at, str(run.workspace) if run.workspace else None, th, cid),
             )
     except sqlite3.Error:
         pass
+
+
+def campaign_hashes(campaign_id: str) -> dict[str, str]:
+    """Eingefrorene {task_id: task_hash} einer Campaign."""
+    try:
+        with _conn() as con:
+            rows = con.execute(
+                "SELECT task_id, task_hash FROM campaign_tasks WHERE campaign_id=?",
+                (campaign_id,),
+            ).fetchall()
+        return {r["task_id"]: r["task_hash"] for r in rows}
+    except sqlite3.Error:
+        return {}
 
 
 # ===== M4: Campaigns (eingefrorene Task-Staende fuer vergleichbare Runs) =====

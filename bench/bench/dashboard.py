@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
 from bench import RESULTS_DIR, STATE_FILE, ROOT
-
+from bench import db as _dbmod
 app = FastAPI(title="Bench Dashboard")
 
 TEMPLATE = ROOT / "dashboard.html"
@@ -96,6 +96,14 @@ def run_status() -> dict:
 # TaskCI/freeze).
 from bench.tasks import registry as _registry
 
+
+def _make_spec_builder(spec) -> callable:
+    """Registry-Eintrag -> Builder, der beim Run-Start den TaskSpec liefert."""
+    def builder():
+        return spec
+    return builder
+
+
 try:
     _LOADED = _registry.load_all()
     _TASK_BUILDERS: dict[str, callable] = {tid: _make_spec_builder(spec)
@@ -104,13 +112,6 @@ try:
 except Exception as _exc:  # Registry-Fehler darf das Dashboard nicht killen
     print(f"[dashboard] WARNUNG: Task-Registry leer wegen Fehler: {_exc}")
     _TASK_BUILDERS, _TASK_HASHES = {}, {}
-
-
-def _make_spec_builder(spec) -> callable:
-    """Registry-Eintrag -> Builder, der beim Run-Start den TaskSpec liefert."""
-    def builder():
-        return spec
-    return builder
 
 _RUN_STATE_LOCK = threading.Lock()
 
@@ -174,8 +175,10 @@ def _queue_worker_loop() -> None:
         task_id = item.get("task_id")
         model = item.get("model")
         max_cycles = item.get("max_cycles")
+        campaign_id = item.get("campaign_id") or ""
         try:
-            _run_benchmark(task_id, model, max_cycles=max_cycles)
+            _run_benchmark(task_id, model, max_cycles=max_cycles,
+                           campaign_id=campaign_id)
         except Exception as e:  # Run scheitert -> Ergebnis sichtbar machen + state
             _write_failed_result(task_id, model, e)
             try:
@@ -220,7 +223,8 @@ def _extract_max_cycles(body: dict) -> int | None:
     return mc
 
 
-def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None) -> None:
+def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
+                   campaign_id: str = "") -> None:
     """Laeuft im Hintergrund-Thread: echter Agent-Loop mit GNATprove."""
     import os
     from bench.agent.loop import run_loop
@@ -248,8 +252,53 @@ def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None) -> N
         temperature=0.2,
         max_tokens=8192,
     )
+    if campaign_id:
+        cfg.campaign_id = campaign_id  # run_loop uebernimmt es in RunResult
     client = OpenRouterClient()  # OPENROUTER_API_KEY aus env
     run_loop(task, cfg, client)
+
+
+@app.get("/api/campaigns")
+def campaigns() -> list[dict]:
+    """Alle Campaigns; mit current_hash = aktueller Stand aus der Registry,
+    damit das Frontend Drift anzeigen kann (frozen != current)."""
+    from bench import db
+    camps = db.campaign_overview()
+    for c in camps:
+        for t in c["tasks"]:
+            cur = _TASK_HASHES.get(t["task_id"])
+            t["current_hash"] = cur if cur is not None else None
+            t["drift"] = bool(cur) and cur != t["task_hash"]
+        c["drift_tasks"] = sum(1 for t in c["tasks"] if t["drift"])
+    return camps
+
+
+def _validate_campaign(body: dict, task_ids: list[str]) -> dict:
+    """campaign_id aus Body pruefen: existiert + Hashes passen zu den Tasks.
+
+    Rueckgabe: {"campaign_id": ...} bei fehlender/leerer Auswahl auch "".
+    Liefert None, wenn keine Campaign angegeben ist (Normal-Run ohne Campaign).
+    """
+    cid = str(body.get("campaign_id", "") or "").strip()
+    if not cid:
+        return {"campaign_id": ""}
+    hashes = _dbmod.campaign_hashes(cid)
+    if not hashes:
+        raise HTTPException(400, f"Campaign '{cid}' unbekannt (zuerst freeze)")
+    missing = [t for t in task_ids if t not in hashes]
+    if missing:
+        raise HTTPException(400,
+            f"Task(s) {missing} sind nicht in Campaign '{cid}' eingefroren")
+    drift = []
+    for t in task_ids:
+        cur = _TASK_HASHES.get(t)
+        if cur is not None and cur != hashes[t]:
+            drift.append(t)
+    if drift:
+        raise HTTPException(409,
+            f"Aufgaben-Drift: {drift} wurde(n) seit dem Freeze geaendert - "
+            f"neu freezen oder Campaign-Abgleich erzwingen")
+    return {"campaign_id": cid}
 
 
 @app.post("/api/run/start")
@@ -263,8 +312,9 @@ def run_start(body: dict) -> dict:
         raise HTTPException(400,
             f"Task '{task_id}' ist nicht ausfuehrbar. "
             f"Verfuegbar: {', '.join(sorted(_TASK_BUILDERS))}")
+    camp = _validate_campaign(body, [task_id]) if body.get("campaign_id") else {"campaign_id": ""}
     return _start_or_enqueue(task_id, model,
-                             _extract_max_cycles(body))
+                             _extract_max_cycles(body), camp["campaign_id"])
 
 
 @app.post("/api/run/enqueue")
@@ -275,6 +325,7 @@ def run_enqueue(body: dict) -> dict:
     if not isinstance(items, list) or not items:
         raise HTTPException(400, "items (Liste) noetig")
     clean: list[dict] = []
+    camp = {"campaign_id": ""}
     for it in items:
         task_id = str(it.get("task_id", "")).strip()
         model = str(it.get("model", "")).strip()
@@ -286,6 +337,11 @@ def run_enqueue(body: dict) -> dict:
                 f"Verfuegbar: {', '.join(sorted(_TASK_BUILDERS))}")
         clean.append({"task_id": task_id, "model": model,
                       "max_cycles": max_cycles})
+    if body.get("campaign_id"):
+        camp = _validate_campaign(
+            body, [c["task_id"] for c in clean])
+    for c in clean:
+        c["campaign_id"] = camp["campaign_id"]
     queue_len = _enqueue_runs(clean)
     with _QUEUE_LOCK:
         q = [dict(i) for i in _QUEUE]
@@ -309,7 +365,8 @@ def run_queue_clear() -> dict:
 
 
 def _start_or_enqueue(task_id: str, model: str,
-                      max_cycles: int | None = None) -> dict:
+                      max_cycles: int | None = None,
+                      campaign_id: str = "") -> dict:
     """Sofort-Start wenn frei, sonst ans Ende der Queue anhaengen."""
     with _RUN_STATE_LOCK:
         with _QUEUE_LOCK:
@@ -317,7 +374,8 @@ def _start_or_enqueue(task_id: str, model: str,
         st = run_status()
         if st.get("running") or busy:
             _enqueue_runs([{"task_id": task_id, "model": model,
-                            "max_cycles": max_cycles}])
+                            "max_cycles": max_cycles,
+                            "campaign_id": campaign_id}])
             return {"started": False, "queued": True, "task_id": task_id,
                     "model": model, "queue_len": len(_QUEUE)}
         # Lock sofort setzen (state 'starting'), damit kein Doppelstart moeglich
@@ -325,15 +383,17 @@ def _start_or_enqueue(task_id: str, model: str,
             STATE_FILE.write_text(json.dumps({
                 "phase": "starting", "task_id": task_id, "model": model,
                 "cycle": 0, "success": False, "reason": "",
+                "campaign_id": campaign_id,
                 "updated_at": __import__("datetime").datetime.now(
                     __import__("datetime").timezone.utc).isoformat()}))
         except OSError:
             pass
     t = threading.Thread(
-        target=_run_benchmark, args=(task_id, model, max_cycles),
+        target=_run_benchmark, args=(task_id, model, max_cycles, campaign_id),
         daemon=True, name=f"bench-{task_id}")
     t.start()
-    return {"started": True, "task_id": task_id, "model": model}
+    return {"started": True, "task_id": task_id, "model": model,
+            "campaign_id": campaign_id}
 
 
 @app.post("/api/run/stop")

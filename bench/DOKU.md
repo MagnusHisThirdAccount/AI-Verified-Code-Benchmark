@@ -865,6 +865,53 @@ Erste Campaign angelegt: **`spark_basic_v1`** mit `toy_increment` +
   wird kommentarlos überschrieben — ggf. warnen.
 - Erster echter Task: hashmap-Snapshot nach dem M2-Format.
 
+---
+
+## 03.12.2026 (III) — M5: Campaign-Auswahl im Dashboard
+
+**Zweck:** Runs vergleichbarer Campaigns direkt aus dem UI starten — mit
+serverseitiger Absicherung gegen Aufgaben-Drift.
+
+### Backend
+
+- `GET /api/campaigns` — alle Campaigns mit Tasks, `current_hash` (aktueller
+  Registry-Stand), `drift`-Flag pro Task und `drift_tasks`-Zähler.
+- `_validate_campaign(body, task_ids)` — prüft beim Run-Start:
+  unbekannte Campaign → **400**; Task nicht im eingefrorenen Satz → **400**;
+  `current_hash != frozen_hash` → **409 Drift** (Start verweigert, bis neu
+  eingefroren). Ohne `campaign_id` verhält sich alles wie bisher.
+- `/api/run/start` und `/api/run/enqueue` nehmen `campaign_id` entgegen und
+  reichen ihn durch: Queue-Items → `_run_benchmark` → `RunConfig.campaign_id`
+  → `RunResult.campaign_id` → `db.start_run` schreibt `runs.campaign_id`
+  (neue Spalte, Migration in `init_db`). state.json enthält `campaign_id`.
+- `db.campaign_hashes(campaign_id)` — eingefrorene Hashes für Validierung.
+
+### Frontend (`dashboard.html`)
+
+- **Campaign-Dropdown** im Header („ohne Campaign" + alle Campaigns; Name
+  + Task-Anzahl, ⚠ bei Drift, Tooltip mit Freeze-Datum/Toolchain/Drift-Info).
+  Auswahl wird in `localStorage` gemerkt; `/api/campaigns` Poll alle 30 s.
+- Campaign-Wechsel wählt automatisch deren Tasks vor (mit Drift-Alert).
+- `startBenchRun`: prüft Abweichungen zwischen angeklickten Tasks und
+  Campaign-Satz (angebotener Fix: Campaign-Tasks übernehmen), Bestätigungs-
+  dialog zeigt die Campaign, Payload enthält `campaign_id`.
+- **409-Behandlung:** lesbarer Alert mit Hinweis auf `bench.cli freeze`
+  statt kryptischem Fehler; Button wird korrekt zurückgesetzt.
+
+### Getestet
+
+- `GET /api/campaigns` 200, drift=false bei frischem Stand (TestClient)
+- unbekannte Campaign → 400 (start + queue)
+- Drift (manipulierter Hash) → korrekt 409, danach wieder ok
+- JS-Syntax-Check (`node --check`) über das gesamte Inline-Script: OK
+
+### Offen
+
+- Run-Historie im Dashboard nach `campaign_id` filtern/anzeigen (Spalte ist
+  in DB vorhanden; Auswertung aktuell via SQL/CLI möglich).
+- Dashboard-Test mit echtem Browser-Rendering (statisch geprüft, nicht live).
+
+
 
 
 

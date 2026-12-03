@@ -112,6 +112,7 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
         model=cfg.model,
         started_at=datetime.now(timezone.utc).isoformat(),
         task_hash=getattr(task, "task_hash", "") or "",
+        campaign_id=getattr(cfg, "campaign_id", "") or "",
     )
 
     ws = Path(cfg.workspace_root) / run.run_id
