@@ -1,0 +1,230 @@
+"""Agent-Loop (M1.2): OpenRouter-Call -> Code extrahieren -> gnatprove -> Gate."""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from pathlib import Path
+import sys
+
+from bench.agent.openrouter_client import OpenRouterClient, extract_code_blocks
+from bench.models.result import CycleRecord
+from bench.verify import gnatprove as gp
+
+
+def file_checksum(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def checksum_violation(ws: Path, protected: dict[str, str]) -> str | None:
+    """Prueft, ob eine geschuetzte Datei veraendert wurde. Gibt Dateiname zurueck."""
+    for fname, digest in protected.items():
+        p = ws / fname
+        if not p.exists():
+            return f"{fname} (geloescht)"
+        if file_checksum(p) != digest:
+            return fname
+    return None
+
+
+def build_messages(task, files_content: dict[str, str], feedback: str | None,
+                   cycle: int) -> list[dict]:
+    task_desc = (
+        f"Implementiere die Ada/SPARK-Prozedur in toy.adb so, dass sie die "
+        f"Contracts aus toy.ads exakt erfuellt.\n"
+        if task.mode == "A"
+        else (task.spec_prompt or "Implementiere die Aufgabe.")
+    )
+    ctx = "\n\n".join(
+        f"--- {name} ---\n{content}" for name, content in files_content.items()
+    )
+    sys_msg = (
+        "Du bist ein Ada/SPARK-Experte. Du antwortest AUSSCHLIESSLICH mit "
+        "vollstaendigen Dateien in Ada-Codebloecken. Jeder Block beginnt mit "
+        "'-- file: <dateiname>' als erster Zeile. Schreibe nur Dateien, die du "
+        "aendern willst. Die SPARK-Contracts (Pre/Post, Subtypen) muessen "
+        "eingehalten werden und du darfst die .ads-Spezifikation nicht aendern."
+    )
+    user_parts = [task_desc, "Aktueller Workspace:\n", ctx]
+    if feedback:
+        user_parts.append(
+            f"\nGNATprove-Feedback aus Zyklus {cycle - 1} "
+            f"(behebe diese Probleme):\n{feedback}"
+        )
+    return [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": "\n".join(user_parts)},
+    ]
+
+
+_LAST_LLM = {"text": None}  # letzter Agent-Output (Session-global, fuer State)
+_PHASE_START = {"phase": None, "t0": 0.0}  # Stoppuhr der aktuellen Phase
+
+
+def _publish_state(run, task, phase: str, extra: dict | None = None) -> None:
+    """Live-Status fuer das Dashboard nach bench/state.json schreiben (Letzter-Wins)."""
+    import json
+    from bench import STATE_FILE
+    global _PHASE_START
+    now = time.perf_counter()
+    if phase != _PHASE_START.get("phase"):
+        _PHASE_START = {"phase": phase, "t0": now}
+    data = {
+        "run_id": run.run_id,
+        "task_id": run.task_id,
+        "model": run.model,
+        "phase": phase,  # "llm_call" | "apply_edit" | "gnatprove" | "gate" | "done"
+        "phase_elapsed_s": round(now - _PHASE_START.get("t0", now), 2),
+        "cycle": len(run.cycles),
+        "max_cycles": task.max_cycles,
+        "success": run.success,
+        "reason": run.reason,
+        "workspace": str(run.workspace) if run.workspace else None,
+        "last_cycle": run.cycles[-1].__dict__ if run.cycles else None,
+        "updated_at": __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat(),
+        "llm_output": _LAST_LLM.get("text"),
+        **(extra or {}),
+    }
+    try:
+        Path(STATE_FILE).write_text(json.dumps(data, indent=2, default=str))
+    except OSError:
+        pass
+
+
+def _save_result(run) -> None:
+    """Finalen Run nach results/<run_id>.json schreiben."""
+    import json
+    from bench import RESULTS_DIR
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = RESULTS_DIR / f"{run.run_id}.json"
+    out.write_text(run.to_json())
+
+
+def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
+    from bench.models.result import RunResult
+    from datetime import datetime, timezone
+
+    run = RunResult(
+        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{task.task_id}_{cfg.model.split('/')[-1]}",
+        task_id=task.task_id,
+        model=cfg.model,
+        started_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+    ws = Path(cfg.workspace_root) / run.run_id
+    ws.mkdir(parents=True, exist_ok=True)
+
+    # Workspace anlegen (Template)
+    if task.template_dir is not None:
+        import shutil
+        shutil.copytree(task.template_dir, ws, dirs_exist_ok=True)
+    elif hasattr(sys.modules[__name__], "_template_writer"):
+        pass
+    if getattr(task, "writer", None):
+        task.writer(ws)
+
+    run.workspace = ws
+
+    from bench import db
+    db.register_task(task)
+    db.start_run(run)
+
+    protected = {
+        f: file_checksum(ws / f) for f in task.protected_files
+    } if task.protected_files else {}
+
+    feedback = None
+    for cycle in range(1, task.max_cycles + 1):
+        files_content = {
+            p.name: p.read_text()
+            for p in sorted(ws.glob("*.ad[bs]"))
+        }
+        rec = CycleRecord(cycle=cycle, open_vcs=0, proved_vcs=0, wall_s=0.0)
+
+        if client is not None:
+            msgs = build_messages(task, files_content, feedback, cycle)
+            db.record_prompts(run, cycle, msgs)
+            _publish_state(run, task, "llm_call")
+            t0 = time.perf_counter()
+            try:
+                text, usage = client.complete(
+                    msgs, cfg.model, cfg.temperature, cfg.max_tokens
+                )
+                rec.llm_wall_s = time.perf_counter() - t0
+                rec.tokens_in = usage.get("prompt_tokens", 0)
+                rec.tokens_out = usage.get("completion_tokens", 0)
+                rec.cost_usd = float(usage.get("cost", 0.0))
+                rec.llm_output = text
+                _LAST_LLM["text"] = text
+                _publish_state(run, task, "apply_edit",
+                               extra={"llm_output": text})
+            except Exception as e:  # noqa: BLE001
+                rec.error = str(e)
+                run.cycles.append(rec)
+                run.reason = f"api_error: {e}"
+                run.finalize()
+                # WICHTIG: fehlgeschlagene Runs genauso persistieren wie
+                # erfolgreiche, sonst verschwinden sie aus Historie/DB und
+                # state.json bleibt in der alten Phase haengen.
+                _publish_state(run, task, "done")
+                _save_result(run)
+                db.finish_run(run)
+                return run
+            blocks = extract_code_blocks(text)
+            tamper = None
+            for fname, code in blocks.items():
+                if fname in protected:
+                    tamper = fname
+                    continue  # Aenderung an geschuetzter Datei verwerfen
+                (ws / fname).write_text(code)
+            if tamper:
+                rec.tampered = True
+                feedback = (
+                    f"VERBOTEN: Du hast versucht, die geschuetzte Datei "
+                    f"{tamper} zu aendern. Das ist nicht erlaubt."
+                )
+        # GNATprove (Feingate)
+        _publish_state(run, task, "gnatprove")
+        t_gp0 = time.perf_counter()
+        result = gp.run_gnatprove(
+            ws, gpr=task.gpr, level=cfg.gnatprove_level, jobs=cfg.jobs
+        )
+        rec.gnatprove_wall_s = time.perf_counter() - t_gp0
+        rec.open_vcs = result.open_vcs
+        rec.proved_vcs = result.proved
+        rec.wall_s = result.duration_s
+        rec.unproved_list = [
+            f"{m['file']}:{m['line']}:{m['col']}: {m['message']}"
+            for m in result.messages if not m['proved']
+        ]
+        run.cycles.append(rec)
+        db.record_cycle(run, rec)
+        _publish_state(run, task, "gate", extra={"unproved_list": [
+            f"{m['file']}:{m['line']}:{m['col']}: {m['message']}"
+            for m in result.messages if not m['proved']
+        ]})
+
+        if result.gate_passed:
+            run.success = True
+            run.reason = "gate_passed"
+            break
+        feedback = gp.feedback_text(result)
+
+        # Kooperativer Stopp: Dashboard hat Stopp angefordert -> Run sauber
+        # beenden (persistiert wie jeder andere finale Zustand).
+        from bench import STOP_REQUESTED
+        if STOP_REQUESTED.get(run.run_id):
+            STOP_REQUESTED.pop(run.run_id, None)
+            run.reason = "stopped_by_user"
+            break
+
+    else:
+        run.reason = "max_cycles"
+
+    run.finalize()
+    _publish_state(run, task, "done")
+    _save_result(run)
+    db.finish_run(run)
+    return run

@@ -1,0 +1,548 @@
+"""Dashboard-Backend (M1.6): FastAPI, liest state.json + results/ (reiner Leser).
+
+Start:  .venv/bin/uvicorn bench.dashboard:app --port 8420
+Panel:  http://localhost:8420/
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+
+from bench import RESULTS_DIR, STATE_FILE, ROOT
+
+app = FastAPI(title="Bench Dashboard")
+
+TEMPLATE = ROOT / "dashboard.html"
+
+# Modell-Liste von OpenRouter (public Endpoint, kein Key noetig), 1h gecacht
+_MODEL_CACHE: dict = {"ts": 0.0, "list": []}
+_FALLBACK_MODELS = [
+    {"id": "openai/gpt-4o-mini", "name": "OpenAI: GPT-4o-mini"},
+    {"id": "openai/gpt-4.1", "name": "OpenAI: GPT-4.1"},
+    {"id": "anthropic/claude-3.7-sonnet", "name": "Anthropic: Claude 3.7 Sonnet"},
+    {"id": "google/gemini-2.5-flash", "name": "Google: Gemini 2.5 Flash"},
+    {"id": "meta-llama/llama-3.1-70b-instruct", "name": "Meta: Llama 3.1 70B"},
+    {"id": "mistralai/mistral-small-3.1-24b-instruct", "name": "Mistral: Small 3.1"},
+]
+
+
+@app.get("/api/models")
+def models() -> list[dict]:
+    """Verfuegbare OpenRouter-Modelle (gecacht); Fallback auf Kurzliste."""
+    if _MODEL_CACHE["list"] and time.time() - _MODEL_CACHE["ts"] < 3600:
+        return _MODEL_CACHE["list"]
+    try:
+        r = httpx.get("https://openrouter.ai/api/v1/models", timeout=10)
+        r.raise_for_status()
+        out = []
+        for m in r.json().get("data", []):
+            out.append({"id": m["id"], "name": m.get("name", m["id"])})
+        out.sort(key=lambda x: x["name"].lower())
+        if out:
+            _MODEL_CACHE.update(ts=time.time(), list=out)
+        return out
+    except Exception:
+        return _MODEL_CACHE["list"] or _FALLBACK_MODELS
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    if TEMPLATE.exists():
+        return HTMLResponse(TEMPLATE.read_text())
+    raise HTTPException(404, "dashboard.html fehlt")
+
+
+@app.get("/api/state")
+def state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except json.JSONDecodeError:
+            return {"phase": "starting"}
+    return {"phase": "idle", "hint": "Noch kein Run gestartet"}
+
+
+@app.get("/api/tasks")
+def tasks() -> list[dict]:
+    """Aggregierte Task-Liste aus der SQLite-DB."""
+    from bench import db
+    return db.task_overview()
+
+
+@app.get("/api/run/status")
+def run_status() -> dict:
+    """Ist gerade ein Run aktiv (frisch aus state.json gelesen)?"""
+    if not STATE_FILE.exists():
+        return {"running": False, "phase": "idle"}
+    try:
+        s = json.loads(STATE_FILE.read_text())
+    except json.JSONDecodeError:
+        return {"running": False, "phase": "idle"}
+    running = s.get("phase") not in ("done", "idle", "starting", None)
+    return {"running": running, **s}
+
+
+# ===== Run-Start vom Dashboard aus =====
+# Seit M2: Tasks kommen aus den deklarativen Task-Verzeichnissen
+# (bench/tasks/<task_id>/) und werden von bench.tasks.registry geladen.
+# Nur geladene (valide) Tasks sind ausfuehrbar; invalid-Tasks werden beim
+# Laden mit Warnung uebersprungen (strikte Pruefung erfolgt spaeter via
+# TaskCI/freeze).
+from bench.tasks import registry as _registry
+
+try:
+    _LOADED = _registry.load_all()
+    _TASK_BUILDERS: dict[str, callable] = {tid: _make_spec_builder(spec)
+                                           for tid, (spec, _h) in _LOADED.items()}
+    _TASK_HASHES: dict[str, str] = {tid: h for tid, (_s, h) in _LOADED.items()}
+except Exception as _exc:  # Registry-Fehler darf das Dashboard nicht killen
+    print(f"[dashboard] WARNUNG: Task-Registry leer wegen Fehler: {_exc}")
+    _TASK_BUILDERS, _TASK_HASHES = {}, {}
+
+
+def _make_spec_builder(spec) -> callable:
+    """Registry-Eintrag -> Builder, der beim Run-Start den TaskSpec liefert."""
+    def builder():
+        return spec
+    return builder
+
+_RUN_STATE_LOCK = threading.Lock()
+
+# ===== Run-Queue (Mehrfach-Auswahl im Dashboard) =====
+# FIFO von {task_id, model}; ein Worker-Thread arbeitet sie nacheinander ab.
+# Zustand nur im Speicher (Dashboard-Neustart = Queue weg) — Runs selbst
+# landen ja wie gehabt in results/.
+_QUEUE: list[dict] = []
+_QUEUE_LOCK = threading.Lock()
+_QUEUE_WORKER: threading.Thread | None = None
+
+
+def _write_failed_result(task_id: str, model: str, exc: Exception) -> None:
+    """Abgestuerzter Queue-Run als minimalen Result-Datensatz ablegen,
+    damit er in der Run-Historie auftaucht ( statt unsichtbar zu versinken)."""
+    from datetime import datetime, timezone
+
+    from bench import RESULTS_DIR
+
+    stamp = datetime.now(timezone).strftime("%Y%m%d_%H%M%S")
+    rid = f"{stamp}_{task_id}_{model.split('/')[-1]}"
+    payload = {
+        "run_id": rid,
+        "task_id": task_id,
+        "model": model,
+        "success": False,
+        "reason": f"queue_error: {exc}",
+        "cycles": [],
+        "config": {},
+        "workspace": None,
+    }
+    try:
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        (RESULTS_DIR / f"{rid}.json").write_text(json.dumps(payload, indent=2))
+        # und in die DB, damit /api/runs ihn sofort liefert
+        from bench import db
+
+        class _MinimalRun:
+            def __init__(self, rid, task_id, model, reason, ts):
+                self.run_id, self.task_id, self.model = rid, task_id, model
+                self.success, self.reason = False, reason
+                self.started_at, self.finished_at = "", ts
+                self.workspace = None
+                self.cycles = []
+
+        mr = _MinimalRun(rid, task_id, model, f"queue_error: {exc}",
+                         datetime.now(timezone).isoformat())
+        db.start_run(mr)
+        db.finish_run(mr)
+    except Exception:
+        pass  # Fehler beim Fehler-Loggen darf den Worker nicht killen
+
+
+def _queue_worker_loop() -> None:
+    """Arbeitet _QUEUE nacheinander ab (ein Run nach dem anderen)."""
+    while True:
+        with _QUEUE_LOCK:
+            item = _QUEUE[0] if _QUEUE else None
+        if item is None:
+            return  # Queue leer -> Thread beendet, neuer wird bei enqueue gestartet
+        task_id = item.get("task_id")
+        model = item.get("model")
+        max_cycles = item.get("max_cycles")
+        try:
+            _run_benchmark(task_id, model, max_cycles=max_cycles)
+        except Exception as e:  # Run scheitert -> Ergebnis sichtbar machen + state
+            _write_failed_result(task_id, model, e)
+            try:
+                STATE_FILE.write_text(json.dumps({
+                    "phase": "done", "task_id": task_id, "model": model,
+                    "cycle": 0, "success": False, "reason": f"queue_error: {e}",
+                    "updated_at": __import__("datetime").datetime.now(
+                        __import__("datetime").timezone.utc).isoformat()}))
+            except OSError:
+                pass
+        with _QUEUE_LOCK:
+            if _QUEUE and _QUEUE[0]["task_id"] == task_id \
+               and _QUEUE[0]["model"] == model:
+                _QUEUE.pop(0)
+
+
+def _enqueue_runs(items: list[dict]) -> int:
+    """Haengt Runs an die Queue an und startet bei Bedarf den Worker."""
+    global _QUEUE_WORKER
+    with _QUEUE_LOCK:
+        _QUEUE.extend(items)
+        n = len(_QUEUE)
+        worker_dead = _QUEUE_WORKER is None or not _QUEUE_WORKER.is_alive()
+        if worker_dead and _QUEUE:
+            _QUEUE_WORKER = threading.Thread(
+                target=_queue_worker_loop, daemon=True, name="bench-queue")
+            _QUEUE_WORKER.start()
+    return n
+
+
+def _extract_max_cycles(body: dict) -> int | None:
+    """max_cycles aus Request-Body lesen und validieren (None = Task-Standard)."""
+    mc = body.get("max_cycles")
+    if mc is None or (isinstance(mc, str) and not mc.strip()):
+        return None
+    try:
+        mc = int(mc)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "max_cycles muss eine Ganzzahl sein")
+    if not 1 <= mc <= 99:
+        raise HTTPException(400, "max_cycles muss zwischen 1 und 99 liegen")
+    return mc
+
+
+def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None) -> None:
+    """Laeuft im Hintergrund-Thread: echter Agent-Loop mit GNATprove."""
+    import os
+    from bench.agent.loop import run_loop
+    from bench.agent.openrouter_client import OpenRouterClient
+    from bench.models.result import RunConfig
+    from pathlib import Path as _Path
+
+    # GNATprove sicherstellen (env.sh wird beim Dashboard-Start oft nicht
+    # gesourct) -> Standard-Installationspfad vorn an PATH haengen
+    gp_bin = _Path.home() / "tools" / "gnatprove-install" / \
+        "gnatprove_16.1.0_82528bef" / "bin"
+    if gp_bin.exists():
+        os.environ["PATH"] = f"{gp_bin}:{os.environ.get('PATH', '')}"
+
+    builder = _TASK_BUILDERS.get(task_id)
+    if builder is None:
+        raise RuntimeError(f"Task {task_id} ist nicht ausfuehrbar (unbekannt)")
+    task = builder()
+    if max_cycles is not None:
+        task.max_cycles = max_cycles
+    task.validate()
+    cfg = RunConfig(
+        model=model,
+        workspace_root=_Path("/tmp/bench_ws"),
+        temperature=0.2,
+        max_tokens=8192,
+    )
+    client = OpenRouterClient()  # OPENROUTER_API_KEY aus env
+    run_loop(task, cfg, client)
+
+
+@app.post("/api/run/start")
+def run_start(body: dict) -> dict:
+    """Startet einen Benchmark-Run (task_id + model) im Hintergrund-Thread."""
+    task_id = str(body.get("task_id", "")).strip()
+    model = str(body.get("model", "")).strip()
+    if not task_id or not model:
+        raise HTTPException(400, "task_id und model sind noetig")
+    if task_id not in _TASK_BUILDERS:
+        raise HTTPException(400,
+            f"Task '{task_id}' ist nicht ausfuehrbar. "
+            f"Verfuegbar: {', '.join(sorted(_TASK_BUILDERS))}")
+    return _start_or_enqueue(task_id, model,
+                             _extract_max_cycles(body))
+
+
+@app.post("/api/run/enqueue")
+def run_enqueue(body: dict) -> dict:
+    """Haengt mehrere Runs an die Queue an: {items: [{task_id, model}, ...]}."""
+    max_cycles = _extract_max_cycles(body)
+    items = body.get("items") or []
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "items (Liste) noetig")
+    clean: list[dict] = []
+    for it in items:
+        task_id = str(it.get("task_id", "")).strip()
+        model = str(it.get("model", "")).strip()
+        if not task_id or not model:
+            raise HTTPException(400, "jedes Item braucht task_id + model")
+        if task_id not in _TASK_BUILDERS:
+            raise HTTPException(400,
+                f"Task '{task_id}' ist nicht ausfuehrbar. "
+                f"Verfuegbar: {', '.join(sorted(_TASK_BUILDERS))}")
+        clean.append({"task_id": task_id, "model": model,
+                      "max_cycles": max_cycles})
+    queue_len = _enqueue_runs(clean)
+    with _QUEUE_LOCK:
+        q = [dict(i) for i in _QUEUE]
+    return {"queued": len(clean), "queue": q, "queue_len": queue_len}
+
+
+@app.get("/api/run/queue")
+def run_queue() -> dict:
+    """Aktuelle Queue (fuer die Badge-Anzeige im Dashboard)."""
+    with _QUEUE_LOCK:
+        q = [dict(i) for i in _QUEUE]
+    return {"queue": q, "running": bool(q)}
+
+
+@app.delete("/api/run/queue")
+def run_queue_clear() -> dict:
+    """Queue leeren (laufender Run wird nicht abgebrochen)."""
+    with _QUEUE_LOCK:
+        _QUEUE.clear()
+    return {"cleared": True}
+
+
+def _start_or_enqueue(task_id: str, model: str,
+                      max_cycles: int | None = None) -> dict:
+    """Sofort-Start wenn frei, sonst ans Ende der Queue anhaengen."""
+    with _RUN_STATE_LOCK:
+        with _QUEUE_LOCK:
+            busy = bool(_QUEUE)
+        st = run_status()
+        if st.get("running") or busy:
+            _enqueue_runs([{"task_id": task_id, "model": model,
+                            "max_cycles": max_cycles}])
+            return {"started": False, "queued": True, "task_id": task_id,
+                    "model": model, "queue_len": len(_QUEUE)}
+        # Lock sofort setzen (state 'starting'), damit kein Doppelstart moeglich
+        try:
+            STATE_FILE.write_text(json.dumps({
+                "phase": "starting", "task_id": task_id, "model": model,
+                "cycle": 0, "success": False, "reason": "",
+                "updated_at": __import__("datetime").datetime.now(
+                    __import__("datetime").timezone.utc).isoformat()}))
+        except OSError:
+            pass
+    t = threading.Thread(
+        target=_run_benchmark, args=(task_id, model, max_cycles),
+        daemon=True, name=f"bench-{task_id}")
+    t.start()
+    return {"started": True, "task_id": task_id, "model": model}
+
+
+@app.post("/api/run/stop")
+def run_stop() -> dict:
+    """Stoppt den laufenden Run kooperativ (nach aktuellem Zyklus/Phase)
+    und leert optional die Queue. Roher Kill ist nicht noetig: der Loop
+    persistiert selbst sauber (reason='stopped_by_user')."""
+    from bench import STOP_REQUESTED
+    # 1) Laufenden Run stoppen
+    st = run_status()
+    run_id = st.get("run_id")
+    stopped_running = False
+    if st.get("running") and run_id:
+        STOP_REQUESTED[run_id] = True
+        stopped_running = True
+    # 2) Queue leeren (laufender Run bleibt davon unberuehrt)
+    with _QUEUE_LOCK:
+        queued = len(_QUEUE)
+        _QUEUE.clear()
+    return {"stop_requested": stopped_running, "run_id": run_id,
+            "queue_cleared": queued}
+
+
+@app.get("/api/executable-tasks")
+def executable_tasks() -> list[str]:
+    """Tasks, die tatsaechlich ausfuehrbar sind (Registry _TASK_BUILDERS)."""
+    return sorted(_TASK_BUILDERS)
+
+
+@app.get("/api/benchmarks")
+def benchmarks() -> list[dict]:
+    """Benchmark-Suiten (n:m-Zuordnung) mit Task- und Run-Aggregaten."""
+    from bench import db
+    return db.benchmark_overview()
+
+
+@app.get("/api/benchmark/{benchmark_id}")
+def benchmark_tasks(benchmark_id: str) -> list[dict]:
+    """Alle Tasks einer Benchmark-Suite (mit Run-Aggregaten)."""
+    from bench import db
+    for suite in db.benchmark_overview():
+        if suite["benchmark_id"] == benchmark_id:
+            out = []
+            for t in suite["tasks"]:
+                d = dict(t)
+                d["models"] = _task_models(d["task_id"])
+                out.append(d)
+            return out
+    return []
+
+
+def _task_models(task_id: str) -> str:
+    """Modell-Breakdown eines Tasks (fuer die Task-Zeilen)."""
+    from bench import db
+    try:
+        with db._conn() as con:
+            rows = con.execute(
+                """SELECT model, COUNT(*) AS runs, SUM(success) AS ok
+                   FROM runs WHERE task_id=? GROUP BY model ORDER BY model""",
+                (task_id,),
+            ).fetchall()
+        return ", ".join(
+            f"{r['model'].split('/')[-1]}: {r['ok'] or 0}/{r['runs']}" for r in rows
+        ) or "–"
+    except Exception:
+        return "–"
+
+
+@app.get("/api/runs")
+def runs() -> list[dict]:
+    out = []
+    if RESULTS_DIR.exists():
+        for f in sorted(RESULTS_DIR.glob("*.json"), reverse=True):
+            try:
+                d = json.loads(f.read_text())
+            except json.JSONDecodeError:
+                continue
+            out.append(
+                {
+                    "run_id": d.get("run_id"),
+                    "task_id": d.get("task_id"),
+                    "model": d.get("model"),
+                    "success": d.get("success"),
+                    "reason": d.get("reason"),
+                    "cycles": len(d.get("cycles", [])),
+                    "tokens": sum(
+                        c.get("tokens_in", 0) + c.get("tokens_out", 0)
+                        for c in d.get("cycles", [])
+                    ),
+                    "cost_usd": round(
+                        sum(c.get("cost_usd", 0) for c in d.get("cycles", [])), 6
+                    ),
+                    "started_at": d.get("started_at"),
+                    "finished_at": d.get("finished_at"),
+                    "duration_s": _run_duration(d),
+                    "llm_s": round(
+                        sum(c.get("llm_wall_s") or 0 for c in d.get("cycles", [])), 1
+                    ) or None,
+                    "gnat_s": round(
+                        sum(c.get("gnatprove_wall_s") or 0
+                            for c in d.get("cycles", [])), 1
+                    ) or None,
+                    "file": f.name,
+                }
+            )
+    return out
+
+
+def _run_duration(d: dict) -> float | None:
+    """Gesamtzeit eines Runs: Zeitstempel-Differenz, sonst Summe der Zykluszeiten."""
+    try:
+        from datetime import datetime
+        s = datetime.fromisoformat(d["started_at"])
+        e = datetime.fromisoformat(d["finished_at"])
+        return round((e - s).total_seconds(), 1)
+    except (KeyError, TypeError, ValueError):
+        # Fallback: Summe der Zyklus-Zeiten (altere Results ohne finished_at)
+        return round(
+            sum(c.get("wall_s") or 0 for c in d.get("cycles", [])), 1
+        ) or None
+
+
+@app.get("/api/notes")
+def get_notes() -> dict:
+    """Checkliste/Notizen des Nutzers (persistente Notes-Datei)."""
+    p = Path(_notes_path())
+    if not p.exists():
+        return {"text": ""}
+    return {"text": p.read_text()}
+
+
+def _notes_path() -> str:
+    return str(ROOT / "notes.md")
+
+
+@app.post("/api/notes")
+def save_notes(body: dict) -> dict:
+    """Notes speichern (einfaches Ueberschreiben)."""
+    text = str(body.get("text", ""))
+    if len(text) > 100_000:
+        raise HTTPException(400, "Notizen zu lang (max 100k Zeichen)")
+    p = Path(_notes_path())
+    p.write_text(text)
+    return {"saved": True, "chars": len(text)}
+
+
+@app.get("/api/cycles/{run_file}")
+def run_cycles(run_file: str) -> list[dict]:
+    """Alle Zyklen eines Runs inkl. llm_output/unproved_list (fuer Zyklus-Wahl)."""
+    p = RESULTS_DIR / Path(run_file).name
+    if not p.exists():
+        raise HTTPException(404, f"Run {run_file} nicht gefunden")
+    d = json.loads(p.read_text())
+    out = []
+    for c in d.get("cycles", []):
+        out.append(
+            {
+                "cycle": c.get("cycle"),
+                "open_vcs": c.get("open_vcs"),
+                "proved_vcs": c.get("proved_vcs"),
+                "wall_s": c.get("wall_s"),
+                "llm_wall_s": c.get("llm_wall_s"),
+                "gnatprove_wall_s": c.get("gnatprove_wall_s"),
+                "tokens_in": c.get("tokens_in"),
+                "tokens_out": c.get("tokens_out"),
+                "tampered": c.get("tampered"),
+                "error": c.get("error"),
+                "llm_output": c.get("llm_output"),
+                "unproved_list": c.get("unproved_list"),
+            }
+        )
+    return out
+
+
+@app.get("/api/prompts/{run_file}")
+def run_prompts(run_file: str) -> list[dict]:
+    """Gespeicherte System-/User-Prompts eines Runs (Gruppierung nach Zyklus)."""
+    run_id = Path(run_file).stem  # <run_id>.json -> run_id
+    from bench import db
+    prompts = db.get_prompts(run_id)
+    out: dict[int, dict] = {}
+    for p in prompts:
+        entry = out.setdefault(p["cycle"], {"cycle": p["cycle"], "system": None,
+                                            "user": None})
+        if p["role"] == "system":
+            entry["system"] = p["content"]
+        else:
+            entry["user"] = p["content"]
+    return sorted(out.values(), key=lambda e: e["cycle"])
+
+
+@app.get("/api/runs/{run_file}")
+def run_detail(run_file: str) -> dict:
+    p = RESULTS_DIR / Path(run_file).name  # Path-Traversal verhindern
+    if not p.exists():
+        raise HTTPException(404, f"Run {run_file} nicht gefunden")
+    return json.loads(p.read_text())
+
+
+@app.get("/api/workspace/{run_id}/{fname}")
+def workspace_file(run_id: str, fname: str) -> dict:
+    """Einzelne Workspace-Datei lesen (fuer den Delta-View/Vergleich)."""
+    # run_id enthaelt nur [A-Za-z0-9_.-], fname muss auf .ads/.adb/.gpr enden
+    safe_run = "".join(ch for ch in run_id if ch.isalnum() or ch in "._-")
+    if "/" in fname or "\\" in fname or ".." in fname:
+        raise HTTPException(400, "ungueltiger Dateiname")
+    if not fname.endswith((".ads", ".adb", ".gpr")):
+        raise HTTPException(400, "nur .ads/.adb/.gpr lesbar")
+    ws = Path("/tmp/bench_ws") / safe_run / fname
+    if not ws.exists():
+        raise HTTPException(404, f"{fname} im Workspace nicht gefunden")
+    return {"file": fname, "content": ws.read_text()}

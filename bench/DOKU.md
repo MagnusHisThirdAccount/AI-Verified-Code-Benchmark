@@ -1,0 +1,704 @@
+# Doku: Benchmark-Harness (Stand 26.11.2026)
+
+> Arbeitsstand des M1-Gerüsts. Planungskontext und Milestones: [PLAN.md](PLAN.md).
+> Grundlage: „The Prover Is the Judge" (Philipp, arXiv 2607.14340) – PDF/Text in `../paper/`.
+
+## Übersicht
+
+```
+bench/
+├── PLAN.md                  ← Planung, Task-Design, Modi A/B, Scoring, Meilensteine
+├── DOKU.md                  ← diese Datei: aktueller Implementierungsstand
+├── dashboard.html           ← Dashboard-Frontend (eine Seite, Vanilla JS + Chart.js)
+├── notes.md                 ← Notizen/Checkliste des Nutzers (vom Dashboard beschrieben)
+├── bench.db                 ← SQLite: Query-Layer (tasks/runs/cycles)
+├── state.json               ← Live-Status des laufenden/letzten Runs (Letzter-Wins)
+├── results/                 ← JSON-Roharchiv: ein File pro Run (git-diffbar)
+├── .venv/                   ← Python-Umgebung (httpx, fastapi, uvicorn)
+├── bench/                   ← Python-Paket
+│   ├── __init__.py          ← globale Pfade (RESULTS_DIR, STATE_FILE)
+│   ├── models/task.py       ← TaskSpec
+│   ├── models/result.py     ← RunConfig, CycleRecord, RunResult
+│   ├── agent/openrouter_client.py
+│   ├── agent/loop.py        ← Evolutionszyklus + Live-State-Publishing
+│   ├── verify/gnatprove.py  ← Runner + Parser + Gate-Entscheidung
+│   ├── db.py                ← SQLite-Persistenz (best-effort)
+│   └── dashboard.py         ← FastAPI-Backend (localhost:8420)
+└── examples/toy_spark/       ← Minitask + Smoke-Tests
+```
+
+## Start / Betrieb
+
+**Dashboard starten** (Terminal, läuft im Vordergrund; Port 8420):
+```bash
+cd ~/Desktop/Masterprojekt/bench
+pkill -f "uvicorn bench.dashboard" 2>/dev/null; sleep 1   # alte Instanz weg
+.venv/bin/uvicorn bench.dashboard:app --host 127.0.0.1 --port 8420
+```
+Danach im Browser: **http://127.0.0.1:8420** (Hard-Reload mit Ctrl+Shift+R nach
+HTML-Änderungen, sonst cached der Browser die alte Version).
+
+**Smoke-Tests** (ohne echtes LLM, ohne API-Kosten):
+```bash
+cd ~/Desktop/Masterprojekt/bench
+PYTHONPATH=. .venv/bin/python examples/toy_spark/smoke_test.py
+```
+
+**Umgebungsvariablen:**
+- `OPENROUTER_API_KEY` – muss gesetzt sein (liegt in `~/.bashrc`), wird nie
+  im Code hinterlegt.
+
+**Toolchain** (lokale Installation, kein root):
+- Alire 2.1.1: `~/tools/alire/bin/alr` (in `~/.bashrc` im PATH)
+- GNATprove 16.1.0 (FSF): `~/tools/gnatprove-install/gnatprove_16.1.0_82528bef/bin/`
+  – inkl. Why3 1.8.2, Alt-Ergo 2.6.1, CVC5 1.3.2, Z3 4.15.4
+- GNAT 16.1.0 + gprbuild 26.0.1 (via Alire-Toolchain)
+- Wichtig: Community/GNATprove-FSF ≠ SPARK Pro 26.2 (das Paper nutzt Pro).
+  Toolchain-Versionen pro Run ins Methodenkapitel der Arbeit dokumentieren.
+
+## Kernmodule
+
+### `bench/models/task.py` — TaskSpec
+
+Eine Benchmark-Aufgabe. Wichtige Felder:
+
+| Feld | Bedeutung |
+|---|---|
+| `task_id`, `subject` | Identifikation, z.B. `toy_increment`, `toy_spark` |
+| `mode` | `"A"` (Spec sichtbar + geschützt) oder `"B"` (Prosa-Spec, Agent schreibt Contracts) |
+| `spec_prompt` | Modus B: natürlichsprachliche Zielvorgabe |
+| `protected_files` | Checksummen-überwachte Dateien (Modus A: alle `.ads`) |
+| `writer` | Callable, das den Workspace anlegt (Template) |
+| `max_cycles` | Obergrenze der Evolutionszyklen |
+| `gates` | Gate-Liste (M1: `["prove"]`) |
+
+### `bench/models/result.py` — RunConfig / CycleRecord / RunResult
+
+- `RunConfig`: Modell-ID, Temperatur, max_tokens, Workspace-Root,
+  `gnatprove_level` (Standard 2), `jobs`, `prover_endpoint` (`local` |
+  `ssh://…` für M2 vorbereitet).
+- `CycleRecord`: pro Zyklus `open_vcs`, `proved_vcs`, `wall_s`,
+  Token-Zahlen, Kosten, `tampered`-Flag, Fehler-Text.
+- `RunResult`: Zyklen-Liste, Erfolg/Grund, Start/Ende; Serialisierung als JSON.
+
+### `bench/agent/openrouter_client.py`
+
+Dünner httpx-Wrapper um `POST /api/v1/chat/completions` (OpenAI-kompatibel).
+Liest `OPENROUTER_API_KEY` aus der env. Zählt Tokens und Kosten aus dem
+`usage`-Feld (OpenRouter liefert `cost` direkt mit).
+
+`extract_code_blocks()`: parst die Modellantwort nach Ada-Codeblöcken.
+**Konvention:** jeder Block beginnt mit einer Marker-Zeile
+`-- file: <dateiname>`; nur solche Blöcke werden übernommen und unter dem
+angegebenen Namen in den Workspace geschrieben. Andere Blöcke/Text werden
+ignoriert bzw. nur im LLM-Output-Panel angezeigt.
+
+### `bench/agent/loop.py` — der Evolutionszyklus
+
+```
+für cycle in 1..max_cycles:
+    publish(llm_call)                       → state.json
+    text = client.complete(prompt)          → OpenRouter
+    publish(apply_edit, llm_output=text)    → state.json (LLM-Output-Box!)
+    Codeblöcke anwenden, geschützte Dateien NICHT überschreiben
+    publish(gnatprove)
+    result = gnatprove(...)                → Feingate, Sekunden
+    record_cycle(...)                       → SQLite
+    publish(gate, unproved_list)            → state.json
+    wenn gate_passed: Erfolg, break
+    sonst: feedback = unproved-Checks als Text → nächster Zyklus
+finalize → publish(done) + results/<run_id>.json + db.finish_run
+```
+
+**Tampering-Schutz (Modus A):** Vor dem Run werden SHA-256-Checksummen der
+`protected_files` gebildet. Versucht der Agent, eine geschützte Datei zu
+schreiben, wird die Änderung verworfen, der Zyklus mit `tampered=True`
+markiert und der Agent erhält im nächsten Feedback eine Verwarnung. Das
+Banner im Dashboard erscheint, sobald ein Run-Zyklus `tampered` zeigt.
+
+**Prompts:** System-Prompt fordert vollständige Dateien in Codeblöcken mit
+`-- file:`-Marker und verbietet Änderungen an der Spezifikation. User-Prompt
+enthält Workspace-Dateien + GNATprove-Feedback des letzten Zyklus.
+
+**Dual-Persistenz:** Jeder Run landet als JSON in `results/` (Roharchiv,
+git-diffbar) UND aggregiert in SQLite (Query-Layer). Live-Zwischenstände in
+`state.json` (Letzter-Wins, wird vom Dashboard alle 2 s gepollt).
+
+### `bench/verify/gnatprove.py` — Runner, Parser, Gate
+
+Aufruf: `gnatprove -P <gpr> --level=N -jN --report=all` (Subprocess, Timeout
+600 s Default). `find_gnatprove()` sucht erst im PATH, dann am bekannten
+Installationspfad — dadurch läuft der Harness auch ohne gesetzten PATH.
+
+**Parser (wichtigste Stelle für wissenschaftliche Validität):**
+GNATprove 16.1 (FSF) schreibt zweizeilige Meldungen:
+```
+ high: overflow check might fail, cannot prove upper bound for X + 1
+--> toy.adb:6:14
+```
+Der Parser (`ENTRY_RE`) extrahiert Schweregrad/Meldung + Position.
+Klassifizierung: endet auf „proved" → proved; enthält „might fail"/„cannot
+prove" → unproved.
+
+**Gate-Regeln (gegen False Positives gehärtet):**
+`gate_passed` ist nur wahr, wenn:
+1. Exit-Code 0,
+2. kein Kompilierfehler,
+3. **nicht** „no checks generated by GNATprove" (Vakuum-Grün!),
+4. `unproved == 0`,
+5. `proved > 0`.
+
+Punkte 3+5 sind Absicherung gegen den praktisch erlebten Fall: Ohne
+`SPARK_Mode` (bzw. bei `null`-Bodies ohne Checks) liefert GNATprove
+Exit-Code 0 und KEINE Checks — ein naives Gate würde „Erfolg" melden.
+**Lehrsatz: Exit-Code 0 ist kein Beweis für Beweis-Erfolg.**
+
+**Feedback-Kanal an den Agenten:** Unproved-Checks als
+`file:line:col: message`-Liste (max. 40 Zeilen), bei Kompilierfehlern die
+rohen letzten 3000 Zeichen des Outputs.
+
+**Lessons zu Ada/SPARK-Details (bei der Toy-Task gelernt):**
+- Aspektduplizierung: `Post` steht nur in der `.ads`; im Body wäre es
+  `Refined_Post` — Duplikate des Specs-Aspekts im Body sind ein Fehler.
+- Ohne `SPARK_Mode` (per `gnat.adc` + `Global_Configuration_Pragmas` ins
+  Projekt gebunden) analysiert GNATprove keine Bodies.
+- Umgehungs-VS-Checks (z.B. `X := X + 1`) brauchen eine `Pre`, die das
+  Overflowfenster einschränkt — sonst ist die VC legitim unprovable.
+  Toy-Aufgabe nutzt deshalb `Pre => X < Natural'Last`.
+
+### `bench/db.py` — SQLite-Query-Layer
+
+`bench.db` (WAL-Mode, Dashboard lißt while mit der Run schreibt). Schema:
+
+```sql
+tasks(task_id PK, subject, mode, max_cycles, description, created_at)
+runs(run_id PK, task_id FK, model, success, reason, started_at, finished_at, workspace)
+cycles(id PK, run_id FK, cycle, open_vcs, proved_vcs, wall_s,
+       tokens_in, tokens_out, cost_usd, tampered, error)
+```
+
+Alle Schreibfunktionen sind best-effort (DB-Fehler killen nie den Run).
+`task_overview()` aggregiert fürs Dashboard (Runs total/ok, beste
+Zyklenzahl, letzter Lauf).
+
+**Architektur-Entscheidung DB:** SQLite als Query-Layer + JSON-Files als
+Roharchiv. PostgreSQL erst in M3 nötig (mehrere parallele Runner);
+DuckDB später nur für Analysen direkt auf der SQLite-Datei. Migration auf
+den vServer später: Datei mitnehmen oder Schema neu aufbauen (Schema-Init
+läuft automatisch bei jedem Import).
+
+### `bench/dashboard.py` — FastAPI-Backend
+
+Reiner Leser (Orchestrierung bleibt CLI — bewusst!). Endpunkte:
+
+| Route | Funktion |
+|---|---|
+| `GET /` | liefert `dashboard.html` |
+| `GET /api/state` | Live-Status aus `state.json` (inkl. `llm_output`) |
+| `GET /api/tasks` | Task-Aggregation aus SQLite (Aufgaben-Box) |
+| `GET /api/runs` | Run-Historie (Kompaktdaten aus results/) |
+| `GET /api/runs/{file}` | kompletter Run (Zyklus-Historie, Detail-Panel) |
+| `GET /api/notes`, `POST /api/notes` | Notes-Panel (liest/schreibt `notes.md`) |
+| `GET /api/workspace/{run_id}/{fname}` | Workspace-Dateien (.ads/.adb/.gpr) |
+
+Sicherheitsmaßnahmen: Workspace-Route filtert Pfad-Traversierung und
+erlaubt nur Ada/GPR-Endungen; Notes auf 100k Zeichen begrenzt. Kein
+CORS, kein externes Binding — localhost only.
+
+## Dashboard-UI (dashboard.html)
+
+Vanilla JS + Chart.js (CDN), dunkles Theme, Poll-Betrieb (kein WebSocket).
+
+Panels:
+1. **KPI-Strip** – Zyklus x/max, offene VCs, Kosten, Status
+2. **Konvergenzkurve** – offene VCs pro Zyklus (Chart.js-Canvas, Multi-Run-fähig)
+3. **GNATprove-Feedback** – letzte unproved-Checks
+4. **LLM-Output-Box** – vollständiger Rohtext der letzten Agent-Antwort
+   (Analysen + Codeblöcke — sichtbar, bevor das Gate sie bewertet)
+5. **Aufgaben-Box** – alle Tasks aus der DB, aktiver Task lila umrandet mit „◀ läuft”
+6. **Run-Historie** – klickbare Tabelle (Erfolg, Zyklen, Tokens, Kosten)
+7. **Run-Detail** – Zyklus-Tabelle des ausgewählten Runs + Tampering-Banner
+8. **Notes** – Checkliste/Notizen, Auto-Save 1 s nach Tipppause, persistiert in `notes.md`
+
+Poll-Intervalle: State 2 s, Runs 8 s, Tasks 8 s (via `pollAll`).
+
+## Toy-Task (examples/toy_spark)
+
+Minimalbeispiel für Loop-Kalibrierung; beweist in ~1 s.
+
+- `toy.ads`: `Increment` mit `Pre => X < Natural'Last`, `Post => X = X'Old + 1`
+- `toy.adb`: Stub mit `null; -- TODO` → Agent muss implementieren
+- `toy.gpr` + `gnat.adc` (bindet `SPARK_Mode (On)` ein)
+- Musterlösung in `ADB_BODY_SOLVED` (Reference)
+
+**Bisher gelaufene (Fake-)Runs:** `toy_increment`, `toy_increment_dashboard`,
+`toy_llm_box`, `toy_llm_box2` — alle erfolgreich, alle im JSON-Archiv + DB.
+
+## Offene Punkte / nächste Schritte
+
+1. **`cli.py`** (M1.6): `bench run --task … --model …` als Entrypoint, damit
+   Runs ohne Inline-Python startbar sind; Exit-Code = Gate-Ergebnis.
+2. **Erster echter Modelllauf** über OpenRouter (Vorschlag: günstiges Modell
+   wie `openai/gpt-4o-mini` zur Kalibrierung der Token-Zahlen).
+3. **Ernste Task:** Übergang von der Toy- zur echten Aufgabe (hashmap-Modus-A:
+   Body-Operation entfernen, per `--limit-subp` Feingate, Vollgate am Ende).
+4. **PLAN.md aktualisieren** (Dashboard-Features, zweizeiliges Parser-Format,
+   SQLite-Schema sind noch nicht im PLAN).
+5. **vServer für Proof-Auslagerung** (M2): SSH-Backend in gnatprove.py
+   (`prover_endpoint` ist vorbereitet), Cache-Konzept pro Subject.
+6. **Namen/Formalia:** Mapping task_id ↔ Modus-A/B-Paare, Lizenzklärung mit
+   Repo-Autor (tobias.philipp@secunet.com) vor Veröffentlichung.
+7. **Benchmark-Registry füllen:** Die echten Suite-Tasks (crypto-lib, hashmap,
+   ikev2, …) als TaskSpecs definieren und via `register_benchmark()` +
+   `add_task_to_benchmark()` den Suites zuordnen; Dashboard-Start-Button
+   benötigt zudem Einträge in `_TASK_BUILDERS` (dashboard.py).
+
+---
+
+## Session 30.11.2026 (Lumo)
+
+### Benchmarks n:m Tasks (Schema-Erweiterung)
+
+**Vorher:** `tasks.subject` als 1:n-Attribut — jede Task gehört zu genau
+einem „Subject", das als Benchmark fungierte. Verwirrend, weil Task-ID und
+Subject sich überschnitten und dieselbe Task nicht in mehreren Suiten
+laufen konnte.
+
+**Nachher:** Eigenständige Benchmark-Entität, Zuordnung n:m:
+
+```sql
+CREATE TABLE benchmarks (benchmark_id TEXT PRIMARY KEY, name TEXT, created_at …);
+CREATE TABLE benchmark_tasks (benchmark_id REFERENCES benchmarks,
+                              task_id REFERENCES tasks,
+                              PRIMARY KEY (benchmark_id, task_id));
+```
+
+- `db.register_benchmark(id, name)` / `db.add_task_to_benchmark(bid, tid)`
+  (beides idempotent), `db.benchmark_overview()` für das Dashboard.
+- `tasks.subject` bleibt als Legacy-Feld bestehen (alte Gruppierung in
+  `task_overview()` nutzt es weiter).
+- Migration der Dummy-Daten: Subjects `Dummy/*` → Suites `dummy_*`, Tasks
+  zugeordnet. Echte Tasks sind noch in keiner Suite — nachziehen!
+
+**API (geändert):**
+- `GET /api/benchmarks` → jetzt `[{benchmark_id, name, task_count, tasks[],
+  runs_total, runs_ok}]` statt Subject-Gruppierung
+- `GET /api/benchmark/{benchmark_id}` → Tasks der Suite (suite_id statt
+  Subject-String!), pro Task mit `models`-Breakdown
+
+**Frontend:** Aufgaben-Box nutzt jetzt `benchmark_id` als Auswahl-Schlüssel,
+anzeigter Name ist `benchmarks.name`. Rechte Spalte heißt „Tasks von <Suite>".
+Grüner Rahmen: Suite, die den aktiven/letzten Task enthält (per
+`tasks[].task_id`-Lookup statt Subject-Vergleich).
+
+### Weitere Änderungen dieser Session (Kurzliste)
+
+- **Prompts in DB:** Tabelle `prompts(run_id, cycle, role, content)`;
+  `db.record_prompts()` wird im Loop vor jedem LLM-Call gefeuert;
+  `GET /api/prompts/{run_file}` gruppiert nach Zyklus → Prompt-Box im
+  Run-Detail (SYSTEM/USER getrennt).
+- **Timer pro Phase:** `CycleRecord.llm_wall_s`/`gnatprove_wall_s` (neu),
+  Spalten per `ALTER TABLE`-Migration in `cycles` nachgezogen; live
+  `phase_elapsed_s` in state.json → Stoppuhr im Header; Zeiten in
+  Zyklus-Liste, Zyklus-Bewertung und Run-Detail sichtbar.
+- **Run-Historie:** Spalte „Zeit" (`duration_s` = finished−started, Fallback
+  Summe wall_s), Formatierung s/min/h via `fmtDur()`.
+- **Pipeline-Diagramm:** Umbau auf LLM ⇄ GNATprove (bidirektional, „Code /
+  Edit" vor, „Feedback: nächster Zyklus" zurück) → pass ✓ → Fertig;
+  fail × → Abbruch (zu viele Iterationen), nur sichtbar bei max_cycles.
+- **Run-Start vom Dashboard:** `POST /api/run/start {task_id, model}` startet
+  `run_loop()` in Hintergrund-Thread (Registry `_TASK_BUILDERS`, aktuell
+  `demo_arrays_real`, `toy_increment`); Doppelstart-Schutz 409 via
+  state.json-Check + „starting"-Phase; GNATprove-PATH wird im Thread
+  sichergestellt. Button „▶ Run starten" nimmt Modell aus Header-Dropdown
+  (472 OpenRouter-Modelle via `/api/models`, 1 h Cache) + Auswahl aus
+  Aufgaben-Box. **Achtung:** Server braucht `OPENROUTER_API_KEY` in der Env!
+- **Fehler aufgetreten & behoben:** DB-Verlust durch WAL-Swap (Daten aus
+  results/*.json rekonstruiert — DB war verlustbehaftet); state.json wurde
+  zweimal von Tests überschrieben → jedes Mal aus letztem Result
+  restauriert; make_dummy.py eingeführt (Dummy-Prefix `dummy_`, idempotent,
+  EXIT_UP Cleanup eingebaut).
+
+### Dashboard-Kosmetik (30.11., zweite Runde, Lumo)
+
+Live per Chrome-DevTools gegen laufenden Server (Port 8420) entwickelt und
+verifiziert — nur Darstellung/Gruppierung, keine Funktion entfernt:
+
+- **Header sticky:** bleibt beim Scrollen oben (Blur-Bkgd, z-20); Phase,
+  Stoppuhr, Run-ID und Modell sichtbar bleiben. Deko-Punkt hinter „SPARK-Bench".
+- **Layout zentriert:** `main` max-width 1500px + `margin:0 auto`, mehr
+  Whitespace, Panel-Hover, feinere h2-Typografie (11–13px, mehr Letter-Spacing).
+- **Tabellen:** Zebra-Streifen, Hover-Row (Accent), Uppercase-Spaltenköpfe,
+  tabellarische Ziffern (`font-variant-numeric`), sticky `th` (top 53px,
+  Panel-Bkgd) in der langen Run-Historie.
+- **Run-Inspektor (Struktur):** Run-Detail + Zyklen/Prompts/LLM-Output in
+  `<details id="inspector">` gruppiert (Zweispalten-Raster: Run-Detail |
+  Zyklen; volle Breite: Prompt & Output & Bewertung). Zusammengeklappt spart
+  das ~700px Scroll-Höhe; öffnet sich automatisch beim Klick auf „anzeigen"
+  in der Run-Historie (plus glatter Scroll zur Box), Titelzeile zeigt
+  Run/Task/Modell-Kurzinfo (`#inspector-hint`).
+- **Bugfix:** `showDetail()` jointe Zyklus-Historie mit `" "` statt `"\n"`
+  → Run-Detail war eine Zeile.
+- **Bugfix (Intro):** eigene Regression aus dieser Session — falscher
+  Variablenname in `pollAufgabenBox` blies „Tasks von <Suite>" weg;
+  repaired via `activeSuite`-Fallback + Suite-Name.
+- **Kleinzeug:** Favicon-Stub (`<link rel="icon" href="data:,">`) killt den
+  404 in der Konsole; KPI-Werte nutzen tabular-nums; Smooth-Scroll global.
+
+### Task-Auswahl-Dropdown + Run-Queue (30.11., dritte Runde, Lumo)
+
+**Ziel:** Mehrere Tasks direkt im Header auswählen und als Queue
+nacheinander laufen lassen (statt Lauf über Aufgaben-Box einzeln).
+
+**Backend (dashboard.py):**
+- `POST /api/run/enqueue` `{items:[{task_id,model},…]}` → FIFO-Queue
+  (`_QUEUE`, Thread-Lock), Validierung gegen `_TASK_BUILDERS`.
+- Worker-Thread `_queue_worker_loop()`: arbeitet Queue sequenziell ab;
+  scheiternder Run schreibt `queue_error: …` in state.json, nächste Startet.
+  Queue nur im Speicher (Neustart = Queue weg).
+- `GET /api/run/queue`, `DELETE /api/run/queue` (leert Queue, laufender
+  Run unberührt).
+- `POST /api/run/start` queued jetzt statt 409, wenn bereits läuft.
+- `GET /api/executable-tasks` → Registry als Liste (Frontend lädt die
+  ausführbaren Tasks vom Server statt hardcodiert).
+
+**Frontend (dashboard.html):**
+- „Tasks wählen ▾"-Button neben Modell-Dropdown; Panel mit Suite-Checkbox
+  (an/ab = ganze Suite, indeterminate bei Teilmenge), Task-Checkboxen
+  darunter, nicht Ausführbare disabled/ausgegraut. Badge = Anzahl Auswahl.
+  „alle auswählen"/„abwählen". Klick außerhalb schließt.
+- „▶ Run starten": nutzt Checkbox-Auswahl (Fallback: Aufgaben-Box-Auswahl);
+  1 Task → `/api/run/start`, >1 → `/api/run/enqueue`. Confirm-Dialog listet
+  Modell + alle Tasks.
+- Zusätzlich „⚡ Ohne Suite"-Gruppe im Dropdown für ausführbare Tasks ohne
+  Suite-Zuordnung (Registrierungslücke sichtbar machen).
+
+**Daten-Reset (auf Wunsch):**
+- Alle Dummy-Datensätze gelöscht (tasks/runs/cycles/prompts/
+  benchmark_tasks/benchmarks mit `dummy_`-Präfix) sowie alte
+  Experiment-Tasks (`demo_arrays`, `demo_arrays_stubtest`,
+  `toy_cycle_logs`, `toy_fresh_test`).
+- Neue Suite `spark_basic` („SPARK Basics") angelegt, enthält die beiden
+  ausführbaren Tasks `demo_arrays_real` + `toy_increment`
+  (`toy_increment` musste als tasks-Zeile nachgetragen werden — der
+  Builder-Registry-Eintrag allein reicht für die DB-Sicht nicht).
+  Echter Run `20261126_162516_demo_arrays_real_gpt-4o-mini` blieb erhalten.
+
+`make_dummy.py` wurde final entfernt (30.11.) — Dummy-Daten kommen nicht
+mehr zurück.
+
+### Bugfix: unsichtbare Runs (30.11., vierte Runde, Lumo)
+
+**Symptom:** Run-Starts über die Queue „passierten einfach nichts" — keine
+neue Zeile in der Run-Historie, state.json blieb auf der alten Phase hängen.
+
+**Root Cause 1 — fehlender API-Key im Server-Env:** Nach dem manuellen
+Neustart (bei den Kosmetik-Änderungen) lief uvicorn ohne
+`OPENROUTER_API_KEY` (steht nur in `~/.bashrc`, non-interactive Shells
+sourcen die nicht). Fix: Serverstart jetzt über `bash -ic '…'`, das
+sourct die .bashrc — Key verified via `/proc/<pid>/environ` (Key=1).
+Achtung: Wer den Server anders startet, muss den Key exportieren!
+
+**Root Cause 2 (der eigentliche Bug) — `loop.py` verschluckt fehlgeschlagene
+Runs:** Bei `api_error` kehrt `run_loop()` früh zurück OHNE
+`_publish_state(done)`, `_save_result()` und `db.finish_run()`. Folge: kein
+Results-JSON, keine DB-Zeile, state.json hängt ewig auf `llm_call`.
+Das betraf JEDESMAL, wenn das Modell beim ersten Call scheitert (falsche
+Modell-ID, Netzwerkfehler, etc.) — lief seit M1 so.
+Fix in `bench/agent/loop.py`: except-Zweig persistiert jetzt vollständig
+(done-State + Results-File + DB-Finish), bevor er zurückkehrt.
+
+**Zusätzlich in `dashboard.py`:** `_write_failed_result()` — wenn der
+Queue-Worker selbst crasht (Ausnahme um `run_loop` herum), wird ein
+Minimal-Result in `results/` + DB geschrieben, damit der Fehlversuch
+sichtbar bleibt.
+
+**End-to-end verifiziert:** Run mit ungültiger Modell-ID via Queue-API →
+nach ~12 s: state.json `phase:"done", reason:"api_error: OpenRouter HTTP
+400: … is not a valid model ID"`, Result-File
+`20261130_150411_toy_increment_nonexistent-model-xyz.json` in results/,
+`/api/runs` führt den Run. Historie zeigt Fehlversuche ab sofort sofort.
+
+**Betriebshinweis:** Beim Start des Dashboards immer sicherstellen, dass
+`OPENROUTER_API_KEY` im Env ist (z. B. Start via interaktiver Shell oder
+`export` davor). Der Proxy-Hinweis: openrouter.ai/models ging ohne Key —
+Modell-Dropdown funktionierte also, nur der Run-Call nicht. Verwirrend,
+ist aber so.
+
+
+## 2026-11-30 — Feature: Max-Zyklen pro Run im Dashboard einstellbar
+
+**Was:** Neben den Dropdowns (Modell, Tasks) gibt es jetzt ein Number-Input
+„Zyklen" (Default 8, Bereich 1–99). Der Wert wird pro Run mitgegeben und
+überschreibt `task.max_cycles`; leeres Feld = Task-Standard (derzeit 8).
+
+**Wo geändert:**
+- `dashboard.html`: Input-Feld `#max-cycles-input` im Header (zwischen
+  Modell-Dropdown und Task-Auswahl), Validierung + `max_cycles` im Payload
+  von `startBenchRun()` (beide Wege: `/api/run/start` und
+  `/api/run/enqueue`), Confirm-Dialog zeigt den Wert mit an.
+- `bench/dashboard.py`: `_extract_max_cycles()` validiert Body-Feld
+  `max_cycles` (Ganzzahl 1–99, sonst HTTP 400; fehlt/leer → `None`);
+  `_run_benchmark()` akzeptiert `max_cycles` und setzt es vor
+  `task.validate()` am Task-Objekt; `_start_or_enqueue()`,
+  `/api/run/enqueue` (setzt `max_cycles` auf jedes Queue-Item) und
+  Queue-Worker (`_queue_worker_loop`) reichen den Wert durch.
+
+**Verhalten:** Der Agent-Loop selbst (`loop.py`) ist unverändert — er liest
+weiterhin `task.max_cycles`; das Dashboard setzt den Wert nur vor dem Run
+am TaskSpec. Pro Run gilt also der eingestellte Wert, inkl. Queue-Items
+(gleich Wert für alle Items einer Enqueue-Anfrage).
+
+**Getestet:** `py_compile` OK; `_extract_max_cycles`-Unitchecks (None/12/5
+ok; 0, "abc", 100 → HTTP 400); JS-Funktion `startBenchRun` syntaktisch
+vorhanden, Payload enthält `max_cycles`. Kein echter API-Run gezogen
+(spart Tokens) — Empfehlung: einmal Demo-Run mit Zyklen=1 starten, dann
+muss `reason:"max_cycles"` nach genau 1 Zyklus erscheinen.
+
+## 2026-11-30 — Redesign: Modernes Dashboard-Design (nur CSS/Präsentation)
+
+**Was:** Kompletter visueller Relaunch der `dashboard.html`. Kein einziges
+Element-ID, keine JS-Logik, kein API-Call verändert — nur `<style>`-Block,
+Font-Loading und Chart.js-Farboptionen.
+
+**Design-System:**
+- **Fonts:** Inter (UI) + JetBrains Mono (Tabellen/Code) via Google Fonts
+  (preconnect + display=swap).
+- **Farbwelt:** Neues Dark-Theme `--bg:#0a0c12`, Akzent-Duo
+  `--accent:#6d4aff` / `--accent2:#4f8bff` (Violett→Blau-Gradients);
+  Statusfarben ok/bad/warn beibehalten, leicht modernisiert.
+- **Body:** Subtile radiale Gradient-Aura (Violett rechts oben, Blau links)
+  statt Flat-Background.
+- **Header:** Glassmorphism (`backdrop-filter: blur(16px)`), Gradient-
+  Unterlinie, Titel mit Text-Gradient, Phase-Pill mit Puls-Animation.
+- **Panels/KPIs:** Größere Radii (14px), Hover-Schatten, KPI-Karten mit
+  accent-seitigem Gradient-Balken (::before) und größerer Typo.
+- **Panel-Überschriften:** Gradient-Balken-Symbol vor dem Titel.
+- **Buttons:** Pill-Form (999px Radius), Gradient-Fill, Lift-Hover.
+- **Tamper-Banner:** Glas-Stil mit innerem Rot-Schimmer statt harter Box.
+- **Tabellen:** Dezentere Zeilenlinien, sanftere Hover-Tints.
+- **Feinschliff:** Eigene Scrollbars (Webkit), `:focus-visible`-Ringe,
+  `::selection` in Akzentfarbe, SVG-Pipeline-Stages mit Glow bei aktiv.
+
+**Chart.js-Anpassungen:** `Chart.defaults` global auf Inter/Dim-Farbe/
+Rasterfarbe gesetzt; Konvergenzkurve bekommt feste 7-Farb-Palette
+(Violett, Blau, Grün, Amber, Rot, Cyan, Fuchsia), 2px Linien,
+Punkt-Styling, `tension:0.25`, dezentes Grid, `interaction:
+mode:"nearest"`.
+
+**Kompatibilität geprüft (automatisiert):** Alle 34 Element-IDs
+unverändert vorhanden, alle JS-Funktionen (startBenchRun, renderConv,
+pollState, pollAll …) intakt, max-cycles-Feature unangetastet, alte
+Hardcode-Farben vollständig entfernt, genau ein `<style>`-Block.
+
+**Hinweis:** Google Fonts + Chart.js kommen via CDN — offline / im
+abgekapselten Lab-Netz fällt das Design auf Systemfonts zurück und die
+Konvergenzkurve rendert nicht (wie vorher auch). Dashboard-Server lief
+während der Änderung nicht → visuelle Endkontrolle im Browser nach dem
+nächsten Start empfohlen (ggf. Cache leeren: Ctrl+Shift+R).
+
+## 2026-11-30 — Fix: Rohes `reason`-Feld kompakt anzeigen (api_error etc.)
+
+**Problem:** KPI „Status" und Run-Historie zeigten bei Fehlern die ganze
+raw reason inkl. OpenRouter-JSON-Payload im Browser, z. B.
+`api_error: OpenRouter HTTP 400: {"error":{"message":"…"}}` —
+unleserlich und in der Tabelle brechend.
+
+**Fix (nur Frontend):** Neue JS-Hilfsfunktion `fmtReason(reason)` in
+`dashboard.html`: schneidet beim ersten `:` ab und mappt bekannte Codes
+in lesbares Deutsch (`api_error`→„API-Fehler", `queue_error`→„Queue-
+Fehler", `max_cycles`→„max. Zyklen", `gate_passed`→„bestanden"),
+unbekannte Codes bleiben kurz stehen. Eingebaut in:
+- KPI „Status" (`#k-status`, statt rohem `s.reason`),
+- Run-Historie-Tabelle (statt rohem `r.reason`; volle Meldung zusätzlich
+  als HTML-escaped `title`-Tooltip beim Hovern),
+- Run-Detail/Export (`lines.push(... (d.reason))`) unverändert — dort
+  soll der Volltext weiterhin stehen.
+
+**Nicht geändert:** Backend/DB speichern weiterhin die volle Reason
+(Results-JSON, state.json) — nur die Darstellung ist kompakt.
+
+## 2026-11-30 — Kosmetik: Spin-Pfeile aus dem Zyklen-Input entfernt
+
+**Was:** Das Number-Input `#max-cycles-input` (Max-Zyklen-Regler) zeigte
+die browser-eigenen Hoch-/Runter-Pfeile (Spin-Buttons) am rechten Rand.
+
+**Fix:** Reines CSS in `dashboard.html`:
+`appearance:textfield` (Firefox, `-moz-appearance` legacy) plus
+`::-webkit-outer-spin-button`/`::-webkit-inner-spin-button` auf
+`display:none` (Chrome/Edge/Safari). Direkte Zahleneingabe bleibt
+erhalten, Validierung (1–99, Ganzzahl) unverändert.
+
+## 2026-11-30 — Feature: Stopp-Knopf für laufende Runs
+
+**Was:** Roter „■ Stopp"-Button neben „▶ Run starten". Sichtbar nur,
+während ein Run aktiv ist; verschwindet automatisch bei done/idle.
+
+**Architektur (kooperativer Stopp, kein Hardkill):**
+- `bench/__init__.py`: globales Flag `STOP_REQUESTED: dict[run_id, bool]`.
+- `bench/agent/loop.py`: prüft nach jedem GNATprove-Durchlauf (also
+  zwischen den teuren LLM-Calls) das Flag. Falls gesetzt:
+  `run.reason = "stopped_by_user"`, Loop bricht sauber aus und
+  persistiert ganz normal (state done + Results-JSON + DB-Finish).
+  Bis dahin läuft der aktuelle Zyklus (LLM-Call + GNATprove) noch
+  fertig — gezielte Token-Verschwendung wird vermieden, aber mitten
+  im API-Call kann nicht abgebrochen werden.
+- `bench/dashboard.py`: `POST /api/run/stop` — setzt das Flag für den
+  aktuell laufenden Run (aus state.json gelesen) UND leert die Queue.
+  Antwort: `{stop_requested, run_id, queue_cleared}`.
+- `dashboard.html`: Button + `stopBenchRun()` (Confirm-Dialog, ruft
+  Endpoint, zeigt „⏳ stoppt…" bis der Loop das flaggt); Sichtbarkeit
+  wird in `pollState()` gesteuert (nur bei aktiven Phasen).
+  `fmtReason` kennt `stopped_by_user` → „vom Nutzer gestoppt".
+
+**Verhalten-Details:**
+- Stopp wirkt erst am Zyklus-Ende — der laufende LLM-Call/GNATprove
+  wird nicht abgebrochen (kostenpflichtig bereits bezahlt, kein
+  Zombie-Risiko durch Thread-Kill).
+- Queue wird komplett geleert (bewusst einfach gehalten); wer nur
+  einzelne Queue-Items entfernen will, kann das später ergänzt.
+- Nach dem Stopp ist das Flag weggeräumt, Startknopf bleibt normal
+  benutzbar.
+
+**Getestet:** `py_compile` aller drei Python-Dateien OK; HTML/JS-Checks
+(Button-Referenzen, `stopBenchRun`-Definition, `stopped_by_user` in
+fmtReason) grün. Kein echter Stopp-Run gezogen (spart Tokens) —
+Empfehlung für ersten praktischen Test: Demo-Run mit Zyklen=3 starten
+und nach Zyklus 1 stoppen; dann muss reason=`stopped_by_user` nach
+genau Zyklus 2 auftauchen und der KPI-Status „vom Nutzer gestoppt"
+zeigen.
+
+## 2026-11-30 — Pipeline-Diagramm: „Edit anwenden"-Box entfernt
+
+**Was:** Im SVG-Pipeline-Diagramm die Stage-Box „Edit anwenden /
+Workspace updaten" (`#stage-apply_edit`) entfernt — sie war rein
+kosmetisch (Schreiben einer Datei, kein eigener denkbarer Schritt).
+
+**Geändert in `dashboard.html`:**
+- SVG: Box gelöscht; Abbruch-Pfeil (`#pipe-abort-arrow`) zeigt jetzt
+  direkt von der GNATprove-Box (x=492) nach unten auf die
+  Abbruch-Box; GNATprove-Box minimal verbreitert (145→155px), Loop-
+  Pfeile an neue Geometrie angepasst.
+- JS `STAGE_IDS`: `apply_edit` aus dem Array entfernt (4 Stages).
+- JS `renderPipeline()`: Phase `apply_edit` (kommt weiterhin vom
+  Backend!) wird visuell auf die LLM-Box gemappt — sonst würde während
+  dieser kurzen Phase nichts glühen. Abbruch-Zweig zeigt sich nun auch
+  bei `stopped_by_user` (nicht nur `max_cycles`), da das der neue
+  Abbruch-Fall ist.
+
+**Backend unverändert:** `loop.py` publiziert die Phase `apply_edit`
+weiterhin in state.json — nur die Darstellung hat keine eigene Box mehr.
+Damit bleibt die state-Machine vollständig beobachtbar (Logs/Inspector)
+und nur das Diagramm ist reduziert.
+
+## 2026-11-30 — Fix: Live-Poll überschreibt angewählten Zyklus-Output im Inspector
+
+**Problem:** Klickte man in der Inspector-Zyklenliste auf einen älteren
+Zyklus, erschien dessen LLM-Output kurz — nur um nach 1–2 s vom nächsten
+`pollState()`-Tick wieder mit dem AKTUELLEN Live-Output aus state.json
+überschrieben zu werden. Alte Outputs waren praktisch unlesbar.
+
+**Root Cause:** `#llm-output` hatte zwei Schreiber: (a) `pollState()`
+(läuft alle 2 s, schreibt `s.llm_output` bedingungslos rein), (b)
+`showCycle()` (schreibt den Output des angeklickten Zyklus). Der Poll
+wusste nicht, dass der Nutzer gerade etwas Bestimmtes betrachtet.
+
+**Fix (Pin-Logik, nur Frontend in `dashboard.html`):**
+- Neue Variable `inspectedCycleNum` (null = Live-Modus).
+- `showCycle()` pinnt die gewählte Zyklusnummer.
+- `pollState()` schreibt den Live-Output nur noch, wenn
+  `inspectedCycleNum == null` ODER der gepinnte Zyklus gerade der
+  laufende ist (dann ist Live-Update erwünscht).
+- `loadCycles()` resettet den Pin beim Wechsel auf einen anderen Run
+  (alter Pin könnte zu einer Zyklausnummer eines fremden Runs gehören).
+
+**Verhalten jetzt:** Alter Zyklus angeklickt → bleibt stehen, solange
+man will. Live-Verfolgung weiter möglich, wenn man den (einzigen)
+aktuellen Zyklus ausgewählt hat oder noch nichts gewählt ist; neuer Run
+im Inspector geöffnet → Pin-Reset, Live folgt wieder.
+
+## 2026-11-30 — Fix: Phasen-Stoppuhr blieb dauerhaft bei 0:00
+
+**Problem:** Header-Stoppuhr (`#phase-clock`) zeigte nach Run-Start
+dauerhaft `⏱ 0:00`, obwohl GNATprove 20 s und der LLM-Call 7 s lief.
+
+**Root Cause:** `state.json` bekommt `phase_elapsed_s` nur EINMAL pro
+Phase geschrieben (beim Phasenwechsel in `_publish_state`, loop.py) —
+zwischen den Phasenwechseln liegt die Datei still, der Wert friert
+beim Phasenbeginn (≈ 0.0) ein. Das Frontend hatte aber keinen eigenen
+Tick: es kopierte bei jedem 2s-Poll einfach den statischen Wert. Bei
+einer 60-s-Phase stand die Uhr also 60 s auf 0:00.
+
+**Fix (Frontend, `dashboard.html`):** Stoppuhr wird jetzt CLIENT-seitig
+weitergerechnet:
+- `phaseClock = {key, base, recvAt, running}` — bei jedem Poll wird
+  `key = run_id|phase` geprüft. Neuer Key (Phasen- oder Run-Wechsel) →
+  Basiswert `phase_elapsed_s` + Empfangszeit cachen.
+- Neuer 500-ms-Ticker `renderPhaseClock()` rendert
+  `base + (Date.now()-recvAt)/1000` und läuft damit fluessig, auch
+  wenn state.json 60 s nicht aktualisiert wird.
+- Genauigkeit: Drift maximal ~2 s (Poll-Intervall), Phasenwechsel
+  synchronisieren sich automatisch über den kommenden Poll.
+
+**Backend unverändert** (`loop.py` schreibt weiter einmal pro Phase) —
+war bewusst: State-Datei-Rewrites jede Sekunde wären unnötiger IO.
+
+## 2026-11-30 — Bugreport „4 eingestellt, 8 Iterationen": Stale Server-Prozess
+
+**Symptom:** User stellte Max-Zyklen=4 ein, Run (`demo_arrays_real`,
+qwen3.5-flash, 16:33) lief trotzdem 8 Zyklen (reason=max_cycles,
+state.json zeigte max_cycles:8).
+
+**Diagnose:** Kein Code-Bug — der laufende uvicorn-Prozess (PID 21255,
+gestartet 16:02) hatte den Stand VOR der max_cycles-Backend-Änderung
+(17:09) im Speicher. Der alte `/api/run/start` ignorierte das
+`max_cycles`-Feld im Body → Task-Standard 8. Das Frontend-HTML wird
+hingegen bei jedem Laden frisch serviert, deshalb waren die UI-Features
+(redesign, Stopp-Knopf etc.) sichtbar, obwohl das Backend alt war.
+
+**Fix:** Server-Neustart um 17:43 (alter Prozess gestoppt — vorher
+geprüft: state.json phase=done, kein aktiver Run; Env-Check:
+OPENROUTER_API_KEY=1 via /proc/<pid>/environ, Start via `bash -ic` für
+.bashrc-Sourcing wie im Betriebshinweis). Danach verifiziert:
+- `/` serviert das neue Design (200, neue Farben im HTML),
+- `/api/runs` + `/api/run/stop` antworten (neue Endpoints aktiv),
+- End-to-End-Simulation: `_extract_max_cycles({max_cycles:4})` → 4,
+  TaskSpec-Override → task.max_cycles=4. ✓
+
+**Lesson Learned:** Python-Backend-Änderungen erfordern IMMER einen
+uvicorn-Neustart; nur dashboard.html ist Hot-Reload-fähig (statische
+Datei). künftige Feature-Tests am besten erst nach Restart machen.
+
+## 2026-11-30 — Fix: Abbruch-Pfeil GNATprove→Abbruch dauerhaft sichtbar
+
+**Problem:** Der direkte Pfeil von GNATprove zur Abbruch-Box war nie zu
+sehen — er hatte `display:none` als Default und wurde nur bei
+`reason: max_cycles` (bzw. seit dem Stopp-Feature auch
+`stopped_by_user`) eingeschaltet. Stand man auf einem erfolgreichen
+Run (gate_passed) oder Idle, fehlte der Ast komplett — das Diagramm
+sah aus, als gäbe es den Abbruchpfad gar nicht.
+
+**Fix (`dashboard.html`):** Pfeil + „fail ×"-Label sind jetzt
+STANDARDMÄSSIG sichtbar, aber gedimmt (opacity .35) — gleiche
+Darstellungslogik wie der Feedback-Loop. Erst bei tatsächlichem
+Scheitern schaltet die Klasse `.failed` auf volle Deckkraft + roten
+Glow. Damit ist die Diagramm-Struktur (alle möglichen Pfade) immer
+erkennbar, der Fail-Zustand nur visuell markiert — analog zum
+Bidirektional-Loop, der auch immer da ist und nur „heiss" wird.
+
+JS: `abortArrow.style.display = ...` → `classList.toggle("failed", ...)`.
+CSS: neue Regeln `#pipe-abort-arrow(.failed)` / `#pipe-abort-label(.failed)`.
+
+
+
+
+
+
+
+
+
+
+
+
+
+

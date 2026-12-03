@@ -1,0 +1,334 @@
+"""SQLite-Persistenz: tasks/runs/cycles (Query-Layer).
+
+JSON-Dateien in results/ bleiben als Roharchiv bestehen; diese DB macht
+die aggregierten Sichten (Task-Liste, Modell-Vergleiche) abfragbar.
+
+WAL-Mode: Dashboard darf waehrend eines Runs mitlesen.
+Alle Funktionen sind best-effort: DB-Fehler duerfen den Benchmark nie killen.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from bench import ROOT
+
+DB_FILE = ROOT / "bench.db"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tasks (
+    task_id     TEXT PRIMARY KEY,
+    subject     TEXT NOT NULL,
+    mode        TEXT NOT NULL DEFAULT 'A',
+    max_cycles  INTEGER NOT NULL DEFAULT 10,
+    description TEXT,
+    created_at  TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id      TEXT PRIMARY KEY,
+    task_id     TEXT NOT NULL REFERENCES tasks(task_id),
+    model       TEXT NOT NULL,
+    success     INTEGER NOT NULL DEFAULT 0,
+    reason      TEXT DEFAULT '',
+    started_at  TEXT DEFAULT '',
+    finished_at TEXT DEFAULT '',
+    workspace   TEXT
+);
+CREATE TABLE IF NOT EXISTS cycles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      TEXT NOT NULL REFERENCES runs(run_id),
+    cycle       INTEGER NOT NULL,
+    open_vcs    INTEGER,
+    proved_vcs  INTEGER,
+    wall_s      REAL,
+    tokens_in   INTEGER DEFAULT 0,
+    tokens_out  INTEGER DEFAULT 0,
+    cost_usd    REAL DEFAULT 0,
+    tampered    INTEGER DEFAULT 0,
+    error       TEXT,
+    llm_output  TEXT,
+    unproved_list TEXT,
+    llm_wall_s  REAL DEFAULT 0,
+    gnatprove_wall_s REAL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_cycles_run ON cycles(run_id);
+CREATE INDEX IF NOT EXISTS idx_runs_task ON runs(task_id);
+CREATE TABLE IF NOT EXISTS prompts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      TEXT NOT NULL REFERENCES runs(run_id),
+    cycle       INTEGER NOT NULL,
+    role        TEXT NOT NULL,
+    content     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prompts_run ON prompts(run_id);
+CREATE TABLE IF NOT EXISTS benchmarks (
+    benchmark_id TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    created_at   TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS benchmark_tasks (
+    benchmark_id TEXT NOT NULL REFERENCES benchmarks(benchmark_id),
+    task_id      TEXT NOT NULL REFERENCES tasks(task_id),
+    PRIMARY KEY (benchmark_id, task_id)
+);
+"""
+
+
+def _conn() -> sqlite3.Connection:
+    con = sqlite3.connect(DB_FILE, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    return con
+
+
+def init_db() -> None:
+    with _conn() as con:
+        con.executescript(_SCHEMA)
+        # Migration: Timer-Spalten in evtl. schon existierender cycles-Tabelle
+        # nachziehen (CREATE TABLE IF NOT EXISTS aendert Bestands-Tabellen nicht).
+        cols = {r[1] for r in con.execute("PRAGMA table_info(cycles)")}
+        for col in ("llm_wall_s", "gnatprove_wall_s"):
+            if col not in cols:
+                con.execute(f"ALTER TABLE cycles ADD COLUMN {col} REAL DEFAULT 0")
+
+
+def register_task(task) -> None:
+    """TaskSpec in DB eintragen/updaten (bei jedem Run-Aufruf idempotent).
+    Subject bleibt als Legacy-Feld erhalten (alte Gruppierung); die
+    Benchmark-Zuordnung passiert jetzt ueber benchmark_tasks."""
+    try:
+        with _conn() as con:
+            con.execute(
+                """INSERT INTO tasks (task_id, subject, mode, max_cycles, description)
+                   VALUES (?,?,?,?,?)
+                   ON CONFLICT(task_id) DO UPDATE SET
+                     subject=excluded.subject, mode=excluded.mode,
+                     max_cycles=excluded.max_cycles""",
+                (
+                    task.task_id,
+                    task.subject,
+                    task.mode,
+                    task.max_cycles,
+                    task.spec_prompt,
+                ),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def register_benchmark(benchmark_id: str, name: str | None = None) -> None:
+    """Benchmark-Suite anlegen/umbenennen (idempotent)."""
+    try:
+        with _conn() as con:
+            con.execute(
+                """INSERT INTO benchmarks (benchmark_id, name)
+                   VALUES (?,?)
+                   ON CONFLICT(benchmark_id) DO UPDATE SET name=excluded.name""",
+                (benchmark_id, name or benchmark_id),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def add_task_to_benchmark(benchmark_id: str, task_id: str) -> None:
+    """Task in eine Benchmark-Suite aufnehmen (n:m, idempotent)."""
+    try:
+        with _conn() as con:
+            con.execute(
+                "INSERT OR IGNORE INTO benchmark_tasks (benchmark_id, task_id) VALUES (?,?)",
+                (benchmark_id, task_id),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def benchmark_overview() -> list[dict]:
+    """Alle Benchmark-Suiten mit ihren Tasks und Run-Aggregaten (fuer Dashboard)."""
+    try:
+        with _conn() as con:
+            suites = con.execute(
+                "SELECT benchmark_id, name FROM benchmarks ORDER BY benchmark_id"
+            ).fetchall()
+            rows = con.execute(
+                """
+                SELECT bt.benchmark_id, t.task_id, t.subject, t.mode, t.max_cycles,
+                       COUNT(r.run_id)   AS runs_total,
+                       SUM(r.success)    AS runs_ok,
+                       MAX(r.started_at) AS last_run_at
+                FROM benchmark_tasks bt
+                JOIN tasks t   ON t.task_id = bt.task_id
+                LEFT JOIN runs r ON r.task_id = t.task_id
+                GROUP BY bt.benchmark_id, t.task_id
+                ORDER BY bt.benchmark_id, t.task_id
+                """
+            ).fetchall()
+        by_suite: dict[str, dict] = {}
+        for s in suites:
+            by_suite[s["benchmark_id"]] = {
+                "benchmark_id": s["benchmark_id"], "name": s["name"], "tasks": [],
+            }
+        # Modell-Breakdown pro Suite (einmal, aus runs gejoint via benchmark_tasks)
+        models_rows = con.execute(
+            """
+            SELECT bt.benchmark_id, r.model,
+                   COUNT(r.run_id) AS runs, SUM(r.success) AS ok
+            FROM benchmark_tasks bt
+            JOIN runs r ON r.task_id = bt.task_id
+            GROUP BY bt.benchmark_id, r.model
+            ORDER BY bt.benchmark_id, r.model
+            """
+        ).fetchall()
+        suite_models: dict[str, list[str]] = {}
+        for m in models_rows:
+            suite_models.setdefault(m["benchmark_id"], []).append(
+                f"{m['model'].split('/')[-1]}: {m['ok'] or 0}/{m['runs']}"
+            )
+        for r in rows:
+            suite = by_suite.get(r["benchmark_id"])
+            if suite is None:
+                continue
+            t = dict(r)
+            suite["tasks"].append(t)
+            # Suite-Aggregate
+            suite["runs_total"] = suite.get("runs_total", 0) + (t["runs_total"] or 0)
+            suite["runs_ok"] = suite.get("runs_ok", 0) + (t["runs_ok"] or 0)
+        out = []
+        for s in by_suite.values():
+            n = len(s["tasks"])
+            out.append({
+                "benchmark_id": s["benchmark_id"], "name": s["name"],
+                "task_count": n, "tasks": s["tasks"],
+                "runs_total": s.get("runs_total", 0),
+                "runs_ok": s.get("runs_ok", 0),
+                "models": ", ".join(suite_models.get(s["benchmark_id"], [])) or "–",
+            })
+        return out
+    except sqlite3.Error:
+        return []
+
+
+def start_run(run) -> None:
+    try:
+        with _conn() as con:
+            con.execute(
+                """INSERT OR REPLACE INTO runs
+                   (run_id, task_id, model, success, reason, started_at, workspace)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (run.run_id, run.task_id, run.model, 0, "",
+                 run.started_at, str(run.workspace) if run.workspace else None),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def record_cycle(run, rec) -> None:
+    try:
+        with _conn() as con:
+            con.execute(
+                """INSERT INTO cycles
+                   (run_id, cycle, open_vcs, proved_vcs, wall_s,
+                    tokens_in, tokens_out, cost_usd, tampered, error,
+                    llm_output, unproved_list, llm_wall_s, gnatprove_wall_s)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (run.run_id, rec.cycle, rec.open_vcs, rec.proved_vcs, rec.wall_s,
+                 rec.tokens_in, rec.tokens_out, rec.cost_usd,
+                 1 if rec.tampered else 0, rec.error,
+                 rec.llm_output,
+                 json.dumps(rec.unproved_list, ensure_ascii=False)
+                 if rec.unproved_list else None,
+                 rec.llm_wall_s, rec.gnatprove_wall_s),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def record_prompts(run, cycle: int, messages: list[dict]) -> None:
+    """System-/User-Prompt eines Zyklus persistieren (fuer Reproduzierbarkeit)."""
+    try:
+        with _conn() as con:
+            con.executemany(
+                "INSERT INTO prompts (run_id, cycle, role, content) VALUES (?,?,?,?)",
+                [(run.run_id, cycle, m["role"], m["content"]) for m in messages],
+            )
+    except sqlite3.Error:
+        pass
+
+
+def get_prompts(run_id: str) -> list[dict]:
+    """Gespeicherte Prompts eines Runs (sortiert nach Einfuege-Reihenfolge)."""
+    try:
+        with _conn() as con:
+            rows = con.execute(
+                "SELECT cycle, role, content FROM prompts WHERE run_id=? ORDER BY id",
+                (run_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
+
+
+def finish_run(run) -> None:
+    try:
+        with _conn() as con:
+            con.execute(
+                """UPDATE runs SET success=?, reason=?, finished_at=?,
+                     workspace=COALESCE(?, workspace)
+                   WHERE run_id=?""",
+                (1 if run.success else 0, run.reason, run.finished_at,
+                 str(run.workspace) if run.workspace else None, run.run_id),
+            )
+    except sqlite3.Error:
+        pass
+
+
+def task_overview() -> list[dict]:
+    """Aggregierte Task-Liste fuer das Dashboard, mit Modell-Breakdown."""
+    try:
+        with _conn() as con:
+            rows = con.execute(
+                """
+                SELECT t.task_id, t.subject, t.mode, t.max_cycles,
+                       COUNT(r.run_id)                       AS runs_total,
+                       SUM(r.success)                       AS runs_ok,
+                       MIN(CASE WHEN r.success = 1
+                                THEN (
+                                  SELECT COUNT(*) FROM cycles c
+                                  WHERE c.run_id = r.run_id
+                                ) END)                      AS best_cycles,
+                       MAX(r.started_at)                    AS last_run_at
+                FROM tasks t
+                LEFT JOIN runs r ON r.task_id = t.task_id
+                GROUP BY t.task_id
+                ORDER BY t.task_id
+                """
+            ).fetchall()
+            models = con.execute(
+                """
+                SELECT t.task_id            AS task_id,
+                       r.model              AS model,
+                       COUNT(r.run_id)      AS runs,
+                       SUM(r.success)       AS ok
+                FROM tasks t
+                JOIN runs r ON r.task_id = t.task_id
+                GROUP BY t.task_id, r.model
+                ORDER BY t.task_id, r.model
+                """
+            ).fetchall()
+            by_task: dict[str, list] = {}
+            for m in models:
+                by_task.setdefault(m["task_id"], []).append(
+                    f"{m['model'].split('/')[-1]}: "
+                    f"{m['ok'] or 0}/{m['runs']}"
+                )
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["models"] = ", ".join(by_task.get(r["task_id"], [])) or "–"
+                out.append(d)
+            return out
+    except sqlite3.Error:
+        return []
+
+
+init_db()

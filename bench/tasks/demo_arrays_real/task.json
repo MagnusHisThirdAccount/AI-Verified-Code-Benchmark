@@ -1,0 +1,12 @@
+{
+  "task_id": "demo_arrays_real",
+  "subject": "demo_arrays",
+  "mode": "A",
+  "repo_url": "",
+  "protected_files": ["array_utils.ads"],
+  "gates": ["prove"],
+  "max_cycles": 8,
+  "gpr": "demo.gpr",
+  "description": "Find_First, Rotate_Left, Is_Sorted mit Loop-Invarianten beweisbar implementieren.",
+  "suites": ["spark_basic"]
+}
