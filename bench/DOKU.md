@@ -969,6 +969,56 @@ Campaign spark_basic_v2 (frozen 15:26, FSF 16.1.0):
 Dashboard zeigen die Campaign v2 jetzt im Dropdown; Runs damit sind
 Hash-gesichert vergleichbar (Drift → 409).
 
+---
+
+## 03.12.2026 (V) — Upstream-Scanner: systematische Kandidatensuche (M6)
+
+**Auslöser:** Beim FNV-Task stellte sich heraus, dass die Spec-Datei von
+vorneherein hätte gescannt werden müssen — Tobias' Specs tragen vielfach
+volle Contracts, und die Extraktion reduziert sich dann auf reines
+Body-Stubbing (Spec von Tobias = ground truth, kein eigenes
+Spezifizieren nötig). Der fnv_1a_64-Zufallstreffer war die Ausnahme.
+
+### `bench/tasks/scan_upstream.py` + CLI `scan-upstream`
+
+Regex-Heuristik über alle `*.ads` (Tests/Tools/Support ausgeschlossen):
+Pre/Post/Ghost/Global/Contract_Cases pro Subprogramm-Deklaration, Score
+(Post=3, Pre=2, Cases=2, Global=1, `Lemma_*` −5 — Lemmas sind
+Beweis-Hilfsmittel, keine Aufgaben), Ranking + optionaler
+Markdown-Report (`--report`, `--json`, `--min-score`).
+
+### Ergebnis (Stand 03.12., Upstream abc5a47)
+
+| Projekt | Subprogramme mit Contracts | Top (Score≥4) |
+|---|---|---|
+| crypto-lib | 182 | 68 |
+| pqc-composite-ca | ~50 | 25 |
+| ssh_server | 34 | 25 |
+| matrix | ~40 | 20 |
+| hashmap | 36 | 12 |
+| json | ~15 | 11 |
+| ikev2 | 26 | 7 |
+| **Total** | **444** | **168** |
+
+**Korrigierte Erkenntnis:** Nicht „Tobias hat kaum Contracts" (das galt
+nur für fnv_1a_64), sondern: das Korpus ist contract-reich — wir hatten
+bislang im dünnsten Bereich gesucht.
+
+### Konsequenz für Campaign v3
+
+Extraktions-Priorität ab jetzt: **Score-6-Kandidaten** (Pre+Post+Global,
+Spec 1:1 übernehmbar). Für hashmap konkret: `pools.ads` — `Is_Free`,
+`Is_Used`, `Is_Full`, `Get` (je Pre+Post, kleine Bodies) — und
+`hash_maps.ads`: `Find`, `Clear`, `Size` (Post+Global). Der
+Count_Occupied-Lemmas-Block bleibt bewusst außen vor (Kind=lemma,
+Score-Malus). Damit ist der Arbeitsaufwand pro Task drastisch kleiner
+als beim FNV-Task (kein eigener Spec-Entwurf, kein ADC-Konflikt).
+
+`upstream_candidates.md` liegt im bench/-Verzeichnis (nicht in Git
+ignoriert? Doch: generated Report → .gitignore ergänzt? Nein — bewusst
+committet als dokumentierter Stand der Kandidatensuche).
+
+
 
 
 

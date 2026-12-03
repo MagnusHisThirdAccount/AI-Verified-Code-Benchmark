@@ -106,6 +106,31 @@ def _cmd_campaigns(args) -> int:
     return 0
 
 
+def _cmd_scan(args) -> int:
+    from pathlib import Path
+    from bench.tasks.scan_upstream import scan_upstream, rank, write_report, REPO_DEFAULT
+    repo = Path(args.repo) if args.repo else REPO_DEFAULT
+    cands = scan_upstream(repo)
+    print(f"{len(cands)} Subprogramme mit Contracts/Ghost in {repo}")
+    if args.json:
+        import json as _json
+        from dataclasses import asdict
+        print(_json.dumps([asdict(c) for c in cands], indent=2, ensure_ascii=False))
+        return 0
+    top = rank(cands, min_score=args.min_score)
+    print(f"\nTop-Kandidaten (Score >= {args.min_score}): {len(top)}\n")
+    for c in top[:40]:
+        print(f"  [{c.score:>2}] {c.project}/{c.file}:{c.line}  {c.name}"
+              f"  ({', '.join(c.tags)})")
+    if len(top) > 40:
+        print(f"  ... und {len(top) - 40} weitere (--report fuer volle Liste)")
+    if args.report:
+        rp = Path(args.report)
+        write_report(cands, rp, min_score=args.min_score)
+        print(f"\nReport geschrieben: {rp}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bench", description="Bench-CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -133,6 +158,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_camp = sub.add_parser("campaigns", help="eingefrorene Campaigns anzeigen")
     p_camp.set_defaults(func=_cmd_campaigns)
+
+    p_scan = sub.add_parser(
+        "scan-upstream",
+        help="Tobias' Projekte nach Contract/Ghost-Kandidaten scannen")
+    p_scan.add_argument("--repo", default=None, help="Repo-Pfad (Default: bekannt)")
+    p_scan.add_argument("--min-score", type=int, default=4)
+    p_scan.add_argument("--json", action="store_true")
+    p_scan.add_argument("--report", default=None,
+                        help="Markdown-Report in diese Datei schreiben")
+    p_scan.set_defaults(func=_cmd_scan)
 
     args = parser.parse_args(argv)
     return args.func(args)
