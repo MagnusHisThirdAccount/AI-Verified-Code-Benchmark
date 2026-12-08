@@ -1094,3 +1094,70 @@ kompiliert + scheitert gezielt im erlaubten Ripple-Bereich), 3/3 approved
   im Agent-Run; ggf. spaeter pro Campaign zentral konfigurieren
 - Mode-B-Varianten (Prosa-Spec statt SPARK-Spec sichtbar) fuer die Pool-Tasks
   denkbar — `Get`/`Is_Full` als Kandidaten
+
+## 08.12.2026 (I) — M8: Zwei Prompt-/Anzeige-Bugs gefunden und gefixt
+
+Zwei Bugs, die sich in der Praxis erst nach den ersten echten Multi-Task-Runs
+zeigten — beide aufgedeckt durch Magnush Hinweise im Dashboard.
+
+### Bug 1: Hartkodierte Toy-Instruction im Mode-A-Prompt (Agent-Loop)
+
+**Symptom:** Bei `hashmap_fnv64` zeigte der Prompt "Implementiere die Prozedur
+in toy.adb ... Contracts aus toy.ads" — obwohl der Workspace-Dump korrekt
+`fnv_1a_64.*` enthielt. Das Modell gehorchte der Instruction und lieferte
+Toy-Code; der Run scheiterte korrekt am Gate, aber die Aufgabe war die falsche.
+
+**Ursache:** `build_messages()` in `bench/agent/loop.py` hatte die
+Mode-A-Instruction aus der Fruephase hartkodiert ("toy.adb/toy.ads"), als es
+nur den Toy-Task gab. Der Workspace-Dump daneben war immer korrekt — nur die
+Instruction nie.
+
+**Fix:** Prompt jetzt datengetrieben aus dem Manifest:
+- `task.json -> description` als erste Zeile
+- Generische TODO-Anweisung ("Vervollstaendige die im Workspace mit 'TODO'
+  markierten Subprogrammbodies ...")
+- `protected_files` dynamisch statt pauschal ".ads" (bei Pool-Tasks ist nur
+  `pools.ads` geschuetzt; `pool_instance.ads` etc. darf geaendert werden)
+
+**Konsequenz fuer die Datenlage:** Alle Runs vor dem Fix mit Tasks
+ungleich `toy_increment` sind inhaltlich unbrauchbar (falsche Aufgabe
+gestellt). Betroffen: die 6 claude-opus-Runs vom 30.11./03.12. in
+`demo_arrays_real`/`hashmap_fnv64`/Pool-Tasks. Bei Auswertung per
+`task_hash`/Zeitraum ausschliessen. Die `prompts`-Tabelle erlaubt jederzeit
+den Nachweis, welcher Prompt zu welchem Ergebnis gehoerte.
+
+### Bug 2: Stale-state.json ueberschreibt Inspektor (Dashboard-Anzeige)
+
+**Symptom:** Im Dashboard zeigte "Modellausgabe" unabhaengig vom gewaehlten
+Run immer denselben Toy-Schnipsel.
+
+**Ursache:** Kette aus drei Fakten:
+1. `state.json` ist "Letzter-Wins" und enthielt noch den letzten Nacht-Run
+   (`toy_increment`, erfolgreich, korrekter Toy-Output!)
+2. Der 2s-Live-Poll ueberschreibt `llm-output`, wenn kein alter Zyklus
+   angepinnt ist — Guard pruefte NUR die Zyklennummer
+   (`inspectedCycleNum === runningCycle`)
+3. Beim Auswaehlen eines Runs pinnen die meisten Runs auf Zyklus 1 — und das
+   stale state meldete `cycle: 1` vom Toy-Run → Guard passe immer → Override
+
+Zyklusnummern kollidieren quasi immer; run_id wurde nie verglichen. Cousin
+des "Live-Overwrite-Bugs" von Ende November: Diesmal kollidierte der Pin
+*zwischen Runs*, nicht nur zwischen Zyklen.
+
+**Fix:** Guard erweitert (dashboard.html, pollState):
+- `runningHere`: aktueller Inspector-Run == laufender Run (run_id-Vergleich)
+- `s.phase !== "done"`: abgeschlossene Runs synchronisieren nie live
+
+### Gute Nachricht (DB-Check)
+
+Die Nacht-Runs vom 08.12. 00:58 (NACH dem Prompt-Fix) sind sauber:
+`hashmap_fnv64` mit `claude-opus-5.5` — gate_passed in Zyklus 1, der Output
+ist korrekt FNV-1a-Schleifen-Code MIT der noetigen Loop-Invariante (gekoppelt
+an die Ghost-Funktion FNV_1a). Der Task ist also faktisch loesbar in einem
+Zyklus von einem starken Modell — Kalibrierungsdatenpunkt fuer den
+Schwierigkeitsgrad.
+
+### Commits / Dateien
+
+- `bench/agent/loop.py`: build_messages datengetrieben (Bug 1)
+- `dashboard.html`: pollState-Guard run_id+phase (Bug 2)

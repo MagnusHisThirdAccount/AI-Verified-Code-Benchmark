@@ -29,12 +29,18 @@ def checksum_violation(ws: Path, protected: dict[str, str]) -> str | None:
 
 def build_messages(task, files_content: dict[str, str], feedback: str | None,
                    cycle: int) -> list[dict]:
-    task_desc = (
-        f"Implementiere die Ada/SPARK-Prozedur in toy.adb so, dass sie die "
-        f"Contracts aus toy.ads exakt erfuellt.\n"
-        if task.mode == "A"
-        else (task.spec_prompt or "Implementiere die Aufgabe.")
-    )
+    if task.mode == "A":
+        prot = ", ".join(task.protected_files) if task.protected_files else "(keine)"
+        desc = f"{task.description}\n\n" if task.description else ""
+        task_desc = (
+            f"{desc}"
+            "Vervollstaendige die im Workspace mit 'TODO' markierten "
+            "Subprogrammbodies so, dass alle SPARK-Contracts (Pre/Post, "
+            "Subtypen) exakt erfuellt sind und GNATprove alle Checks beweist. "
+            f"Geschuetzte Dateien, die du nicht veraendern darfst: {prot}."
+        )
+    else:
+        task_desc = task.spec_prompt or "Implementiere die Aufgabe."
     ctx = "\n\n".join(
         f"--- {name} ---\n{content}" for name, content in files_content.items()
     )
@@ -43,7 +49,8 @@ def build_messages(task, files_content: dict[str, str], feedback: str | None,
         "vollstaendigen Dateien in Ada-Codebloecken. Jeder Block beginnt mit "
         "'-- file: <dateiname>' als erster Zeile. Schreibe nur Dateien, die du "
         "aendern willst. Die SPARK-Contracts (Pre/Post, Subtypen) muessen "
-        "eingehalten werden und du darfst die .ads-Spezifikation nicht aendern."
+        "eingehalten werden und du darfst die geschuetzten Dateien "
+        "(Spezifikationen) nicht aendern."
     )
     user_parts = [task_desc, "Aktueller Workspace:\n", ctx]
     if feedback:

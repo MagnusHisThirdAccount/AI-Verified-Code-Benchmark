@@ -1,3 +1,2 @@
-# M1-Checkliste
-- [x] Dashboard laeuft
-- [ ] echter Modelllauf
+Check ob verifizierter Code Sinn ergibt
+Front End überarbeiten
