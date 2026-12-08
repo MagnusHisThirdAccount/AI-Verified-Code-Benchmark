@@ -5,8 +5,8 @@ bench/bench.db*
 bench/state.json
 bench/results/
 bench/out/
-bench/dashboard.html
 paper/
 */out/
 bench/secrets.sh
+bench/dashboard.log
 experimental-agentic-verified-software/

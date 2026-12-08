@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Bench Dashboard</title>
+<style>
+
+  :root { --bg:#0a0c12; --panel:#12151f; --line:#242a3c; --fg:#e9ecf5; --dim:#8b92a8;
+          --ok:#34d399; --bad:#f87171; --warn:#fbbf24; --accent:#6d4aff; --accent2:#4f8bff;
+          --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Inter",ui-sans-serif,system-ui,-apple-system,sans-serif;
+         background:radial-gradient(1100px 700px at 85% -10%, rgba(109,74,255,.13), transparent 60%),
+                    radial-gradient(900px 600px at -10% 0%, rgba(79,139,255,.09), transparent 55%),
+                    var(--bg);
+         color:var(--fg); -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+         scroll-behavior:smooth; }
+  header { padding:16px 28px; border-bottom:1px solid rgba(255,255,255,.06); display:flex; gap:20px;
+           align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:20;
+           background:rgba(10,12,18,.78); backdrop-filter:blur(16px) saturate(1.2); }
+  header::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
+                  background:linear-gradient(90deg, transparent, rgba(109,74,255,.65), rgba(79,139,255,.65), transparent); }
+  h1 { font-size:19px; margin:0; font-weight:700; letter-spacing:-.01em;
+       background:linear-gradient(90deg,#ffffff,#c9c2ff); -webkit-background-clip:text;
+       background-clip:text; -webkit-text-fill-color:transparent; }
+  h1::after { content:""; display:inline-block; width:9px; height:9px; margin-left:10px; border-radius:50%;
+              background:radial-gradient(circle at 30% 30%, #b4a1ff, var(--accent) 65%, #362480);
+              box-shadow:0 0 12px rgba(109,74,255,.85); vertical-align:1px; }
+  .phase-pill { font-size:12px; font-weight:600; padding:4px 12px; border-radius:999px; color:#fff;
+                background:linear-gradient(135deg, var(--accent), var(--accent2));
+                animation:pillpulse 2.4s ease-in-out infinite; }
+  @keyframes pillpulse { 0%,100% { box-shadow:0 3px 12px rgba(109,74,255,.30); }
+                         50% { box-shadow:0 3px 18px rgba(109,74,255,.60); } }
+  main { padding:22px 26px 48px; display:grid; grid-template-columns:1fr 1fr; gap:18px;
+         max-width:1500px; margin:0 auto; }
+  @media (min-width:1700px) { main { gap:22px; padding-left:40px; padding-right:40px; } }
+  .panel { background:linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,0) 45%), var(--panel);
+           border:1px solid var(--line); border-radius:14px; padding:17px 19px;
+           box-shadow:0 2px 10px rgba(0,0,0,.28);
+           transition:border-color .25s, box-shadow .25s; }
+  .panel:hover { border-color:#39405a; box-shadow:0 10px 28px rgba(0,0,0,.38); }
+  .panel h2 { margin:0 0 12px; font-size:11.5px; color:var(--dim); text-transform:uppercase;
+              letter-spacing:.11em; display:flex; align-items:center; gap:8px; }
+  .panel h2::before { content:""; width:3px; height:12px; border-radius:2px; flex:none;
+                      background:linear-gradient(180deg, var(--accent), var(--accent2)); }
+  /* Pipeline-Diagramm */
+  .stage rect { fill:#171b28; stroke:var(--line); stroke-width:1.5; rx:10; transition:all .3s; }
+  .stage text { fill:var(--fg); font-size:13px; font-family:"Inter",ui-sans-serif,system-ui,sans-serif; font-weight:600; }
+  .stage .sub { font-size:11px; fill:var(--dim); font-weight:400; }
+  .stage.active rect { stroke:var(--ok); stroke-width:2.5; fill:#152519;
+                       filter:drop-shadow(0 0 8px rgba(52,211,153,.55)); }
+  .stage.failed rect { stroke:var(--bad); stroke-width:2.5; fill:#2a1518;
+                       filter:drop-shadow(0 0 8px rgba(248,113,113,.5)); }
+  .pipe-arrow { stroke:var(--dim); stroke-width:1.5; fill:none; marker-end:url(#arrowhead); }
+  .pipe-label { fill:var(--dim); font-size:11px; }
+  .pipe-error { stroke:var(--bad); stroke-width:1.8; fill:none; marker-end:url(#arrowhead-red); }
+  .pipe-error-label { fill:var(--bad); font-size:11px; }
+  /* Abbruch-Pfad: immer sichtbar (Diagramm-Struktur), rot nur beim Scheitern */
+  #pipe-abort-arrow { opacity:.35; transition:opacity .3s, filter .3s; }
+  #pipe-abort-arrow.failed { opacity:1; filter:drop-shadow(0 0 5px rgba(248,113,113,.55)); }
+  #pipe-abort-label { opacity:.35; transition:opacity .3s; }
+  #pipe-abort-label.failed { opacity:1; }
+  .pipe-loop { stroke:var(--dim); stroke-width:1.8; fill:none; opacity:.55;
+               marker-end:url(#arrowhead); transition:opacity .3s; }
+  .pipe-loop-label { fill:var(--dim); font-size:11px; opacity:.55; transition:opacity .3s; }
+  .pipe-loop.hot { stroke:var(--bad); opacity:1; marker-end:url(#arrowhead-red);
+                   filter:drop-shadow(0 0 5px rgba(248,113,113,.55)); }
+  .pipe-loop.hot + .pipe-loop-label, .pipe-loop-label.hot { fill:var(--bad); opacity:1; }
+  .kpis { grid-column:span 2; display:flex; gap:16px; flex-wrap:wrap; }
+  .kpi { flex:1; min-width:150px; position:relative; overflow:hidden;
+         background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0) 50%), var(--panel);
+         border:1px solid var(--line); border-radius:14px; padding:14px 18px 13px;
+         transition:border-color .25s, box-shadow .25s; }
+  .kpi::before { content:""; position:absolute; top:0; bottom:0; left:0; width:3px;
+                 background:linear-gradient(180deg, var(--accent), var(--accent2)); opacity:.9; }
+  .kpi:hover { border-color:#3d445e; box-shadow:0 8px 22px rgba(0,0,0,.35); }
+  .kpi .label { font-size:10.5px; color:var(--dim); text-transform:uppercase; letter-spacing:.12em; font-weight:600; }
+  .kpi .value { font-size:26px; font-weight:700; margin-top:5px; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .kpi .sub { font-size:12px; color:var(--dim); margin-top:2px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--dim); font-weight:600; padding:8px 10px;
+       border-bottom:1px solid var(--line); font-size:10.5px; text-transform:uppercase;
+       letter-spacing:.08em; position:sticky; top:58px; background:var(--panel); z-index:2; }
+  td { padding:7px 10px; border-bottom:1px solid rgba(36,42,60,.55); font-family:var(--mono);
+       font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  tbody tr { transition:background .12s; }
+  tbody tr:nth-child(even) { background:rgba(255,255,255,.014); }
+  tbody tr:hover { background:rgba(109,74,255,.10); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  pre { background:#0c0e15; border:1px solid var(--line); border-radius:10px; padding:11px 12px;
+        font-size:12px; max-height:300px; overflow:auto; margin:0; white-space:pre-wrap;
+        font-family:var(--mono); line-height:1.55; }
+  #conv { width:100%; height:220px; }
+  .mono { font-family:var(--mono); }
+  .tamper-banner { display:none; grid-column:span 2;
+                   background:rgba(136,19,19,.30); border:1px solid rgba(248,113,113,.55);
+                   color:#fecaca; padding:12px 18px; border-radius:12px; font-weight:600;
+                   backdrop-filter:blur(8px); box-shadow:inset 0 0 24px rgba(248,113,113,.12); }
+  details summary { cursor:pointer; color:var(--accent); font-size:13px; padding:4px 0; user-select:none; }
+  details summary:hover { color:#9a8dff; }
+  button.refresh { background:linear-gradient(135deg, var(--accent), var(--accent2)); border:none; color:#fff;
+                   padding:6px 14px; border-radius:999px; cursor:pointer; font-size:12px; font-weight:600;
+                   transition:filter .15s, transform .15s;
+                   box-shadow:0 3px 12px rgba(109,74,255,.35); }
+  button.refresh:hover { filter:brightness(1.12); transform:translateY(-1px); }
+  button.refresh:active { transform:translateY(0); }
+  button.refresh:disabled { opacity:.6; cursor:default; transform:none; }
+  /* ---- Run-Inspektor ---- */
+  #inspector { grid-column:span 2; border:1px solid var(--line); border-radius:14px;
+               background:#101320; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,.25); }
+  #inspector > summary { display:flex; align-items:center; gap:10px; padding:14px 18px; cursor:pointer;
+               color:var(--fg); font-size:12.5px; text-transform:uppercase; letter-spacing:.09em;
+               font-weight:600; user-select:none; list-style:none; transition:background .15s; }
+  #inspector > summary::-webkit-details-marker { display:none; }
+  #inspector > summary::before { content:"▸"; color:var(--accent); transition:transform .2s; }
+  #inspector[open] > summary::before { transform:rotate(90deg); }
+  #inspector > summary:hover { background:rgba(109,74,255,.08); }
+  #inspector > summary .hint { color:var(--dim); font-weight:400; text-transform:none; letter-spacing:0; font-size:12px; }
+  #inspector .inspector-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:0 18px 16px; }
+  #inspector .inspector-col { display:flex; flex-direction:column; gap:14px; }
+  #inspector .inspector-inner { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  #inspector .inspector-inner h2 { margin:0 0 10px; font-size:11.5px; color:var(--dim);
+               text-transform:uppercase; letter-spacing:.11em; }
+  /* ---- Feinschliff ---- */
+  ::selection { background:rgba(109,74,255,.4); }
+  ::-webkit-scrollbar { width:10px; height:10px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:#272d40; border-radius:8px; border:2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background:#38405a; }
+  :focus-visible { outline:2px solid var(--accent2); outline-offset:2px; }
+  input, select, button { font-family:inherit; }
+  /* Number-Input ohne Spin-Pfeile (Hoch-/Runterknopf des Browsers) */
+  #max-cycles-input { -moz-appearance:textfield; appearance:textfield; }
+  #max-cycles-input::-webkit-outer-spin-button,
+  #max-cycles-input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SPARK-Bench</h1>
+  <span class="phase-pill" id="phase">…</span>
+  <span id="phase-clock" class="mono" style="color:var(--ok);font-size:12px;font-weight:600;"></span>
+  <span id="meta" class="dim mono" style="color:var(--dim);font-size:12px;"></span>
+  <select id="model-select" title="Modell für den nächsten Benchmark-Run"
+          style="margin-left:auto;background:var(--panel);color:var(--fg);border:1px solid var(--line);
+                 border-radius:6px;padding:4px 8px;font-size:12px;max-width:340px;"></select>
+  <select id="campaign-select" title="Campaign: eingefrorener Task-Satz für vergleichbare Runs (Hash-Drift wird geprüft)"
+          style="margin-left:12px;background:var(--panel);color:var(--fg);border:1px solid var(--line);
+                 border-radius:6px;padding:4px 8px;font-size:12px;max-width:220px;">
+    <option value="">ohne Campaign</option>
+  </select>
+  <input id="max-cycles-input" type="number" min="1" max="99" value="8"
+         title="Maximale Zyklen pro Run (1–99)"
+         style="margin-left:12px;background:var(--panel);color:var(--fg);
+                border:1px solid var(--line);border-radius:6px;padding:4px 8px;
+                font-size:12px;width:56px;text-align:right;">
+  <label for="max-cycles-input" class="dim mono"
+         style="color:var(--dim);font-size:11px;margin-left:-4px;user-select:none;">Zyklen</label>
+  <div id="task-select-wrap" style="position:relative;"
+       title="Benchmarks/Tasks für den nächsten Run (Mehrfachauswahl, wird als Queue abgearbeitet)">
+    <button id="task-select-btn" onclick="toggleTaskDropdown(event)"
+            style="background:var(--panel);color:var(--fg);border:1px solid var(--line);
+                   border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;
+                   display:flex;align-items:center;gap:8px;white-space:nowrap;">
+      Tasks wählen <span id="task-select-count"
+        style="background:var(--accent);color:#fff;border-radius:999px;font-size:10px;
+               padding:1px 7px;display:none;font-weight:600;">0</span> ▾
+    </button>
+    <div id="task-select-panel" style="display:none;position:absolute;top:calc(100% + 6px);right:0;
+                width:420px;max-height:420px;overflow:auto;z-index:30;
+                background:var(--panel);border:1px solid var(--line);border-radius:10px;
+                padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);">Lädt…</div>
+  </div>
+  <button id="run-start-btn" class="refresh" style="background:var(--ok);color:#14261a;font-weight:600;"
+          title="Startet Benchmark-Runs: gewähltes Modell auf alle im Task-Dropdown angekreuzten Aufgaben (Queue)"
+          onclick="startBenchRun()">▶ Run starten</button>
+  <button id="run-stop-btn" class="refresh" onclick="stopBenchRun()"
+          title="Stoppt den laufenden Run sauber (nach dem aktuellen Zyklus) und leert die Queue"
+          style="display:none;background:var(--bad);color:#2b0a0a;">■ Stopp</button>
+  <button class="refresh" onclick="pollAll()">Refresh</button>
+</header>
+
+<div class="tamper-banner" id="tamper-banner">⚠ SPEC-TAMPERING erkannt — geschützte Datei wurde angefasst!</div>
+
+<main>
+  <div class="kpis">
+    <div class="kpi"><div class="label">Zyklus</div><div class="value" id="k-cycle">–</div><div class="sub" id="k-cycle-max"></div></div>
+    <div class="kpi"><div class="label">Offene VCs</div><div class="value" id="k-vcs">–</div><div class="sub" id="k-vcs-sub"></div></div>
+    <div class="kpi"><div class="label">Kosten</div><div class="value" id="k-cost">–</div><div class="sub" id="k-cost-sub"></div></div>
+    <div class="kpi"><div class="label">Status</div><div class="value" id="k-status">–</div><div class="sub" id="k-workspace"></div></div>
+  </div>
+
+  <div class="panel" style="grid-column:span 2;">
+    <h2>Evolutionszyklus — wo steht der Prozess gerade?</h2>
+    <svg id="pipeline" viewBox="0 0 1000 220" style="width:100%;height:auto;">
+      <defs>
+        <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#9a9ab5"/>
+        </marker>
+        <marker id="arrowhead-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#f87171"/>
+        </marker>
+      </defs>
+      <!-- Bidirektionaler Zyklus: LLM <=> GNATprove (immer sichtbar, heiss im Lauf) -->
+      <line id="pipe-loop-fwd" class="pipe-loop" x1="245" y1="38" x2="415" y2="38"/>
+      <text id="pipe-loop-fwd-label" class="pipe-loop-label" x="330" y="30" text-anchor="middle">Code / Edit</text>
+      <path id="pipe-loop" class="pipe-loop" d="M 415 74 C 370 116, 280 116, 245 74"/>
+      <text id="pipe-loop-label" class="pipe-loop-label" x="330" y="134" text-anchor="middle">Feedback: nächster Zyklus</text>
+      <!-- GNATprove -> Fertig -->
+      <line x1="575" y1="55" x2="640" y2="55" class="pipe-arrow"/>
+      <text x="608" y="45" class="pipe-label" text-anchor="middle">pass ✓</text>
+      <!-- GNATprove -> Abbruch (direkt; Grundpfad immer sichtbar, Rot-Glow bei fail) -->
+      <line id="pipe-abort-arrow" x1="492" y1="80" x2="492" y2="110" class="pipe-error"/>
+      <text id="pipe-abort-label" x="548" y="100" class="pipe-error-label" text-anchor="middle">fail ×</text>
+      <!-- Stage-Boxen -->
+      <g id="stage-llm_call" class="stage">
+        <rect x="60" y="30" width="185" height="50" rx="8"/>
+        <text x="152" y="50" text-anchor="middle">LLM</text>
+        <text x="152" y="66" text-anchor="middle" class="sub">Modell liefert Code</text>
+      </g>
+      <g id="stage-gnatprove" class="stage">
+        <rect x="420" y="30" width="155" height="50" rx="8"/>
+        <text x="497" y="50" text-anchor="middle">GNATprove</text>
+        <text x="497" y="66" text-anchor="middle" class="sub">VCs prüfen</text>
+      </g>
+      <g id="stage-done" class="stage">
+        <rect x="640" y="30" width="175" height="50" rx="8"/>
+        <text x="727" y="50" text-anchor="middle">Fertig</text>
+        <text x="727" y="66" text-anchor="middle" class="sub">verifiziert ✓</text>
+      </g>
+      <g id="stage-abort" class="stage">
+        <rect x="420" y="112" width="155" height="46" rx="8"/>
+        <text x="497" y="132" text-anchor="middle">Abbruch</text>
+        <text x="497" y="148" text-anchor="middle" class="sub">zu viele Iterationen</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="panel">
+    <h2>Konvergenzkurve (offene VCs pro Zyklus)</h2>
+    <canvas id="conv"></canvas>
+    <div id="conv-empty" style="color:var(--dim);font-size:13px;">Noch keine Zyklusdaten.</div>
+  </div>
+
+  <div class="panel">
+    <h2>GNATprove-Feedback (letzte unproved Checks)</h2>
+    <details open><summary>Feedback anzeigen</summary><pre id="feedback">–</pre></details>
+  </div>
+
+  <div class="panel" style="grid-column:span 2;">
+    <h2>Aufgaben</h2>
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:12px;">
+      <div>
+        <div class="sub" style="color:var(--dim);font-size:12px;margin-bottom:6px;">Benchmarks</div>
+        <div id="benchmark-list" style="max-height:280px;overflow:auto;">
+          <div style="color:var(--dim);font-size:13px;">Lädt…</div>
+        </div>
+      </div>
+      <div>
+        <div class="sub" style="color:var(--dim);font-size:12px;margin-bottom:6px;">
+          Tasks von <span id="selected-benchmark" style="color:var(--accent);">–</span>
+        </div>
+        <div id="task-list-selected" style="max-height:280px;overflow:auto;">
+          <div style="color:var(--dim);font-size:13px;">Benchmark links auswählen.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" style="grid-column:span 2;">
+    <h2>Benchmark-Historie</h2>
+    <table>
+      <thead><tr><th>Benchmark</th><th>Modelle (Erfolg/Runs)</th><th>Tasks</th><th>Runs</th><th>Erfolge</th><th>Rate</th><th>Detail</th></tr></thead>
+      <tbody id="tasks-body"><tr><td colspan="7" style="color:var(--dim)">Lädt…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel" id="runs-panel" style="grid-column:span 2;">
+    <h2>Run-Historie (results/)</h2>
+    <table>
+      <thead><tr><th>Run</th><th>Task</th><th>Modell</th><th>Erfolg</th><th>Zyklen</th><th>Tokens</th><th>Zeit</th><th>LLM-Zeit</th><th>GNAT-Zeit</th><th>Kosten</th><th>Detail</th></tr></thead>
+      <tbody id="runs-body"><tr><td colspan="11" style="color:var(--dim)">Lädt…</td></tr></tbody>
+    </table>
+  </div>
+
+  <details id="inspector">
+    <summary>
+      🔍 Run-Inspektor
+      <span class="hint" id="inspector-hint">— Run in der Historie anklicken zum Öffnen · Detail, Zyklen, Prompts &amp; LLM-Output</span>
+    </summary>
+    <div class="inspector-grid">
+      <div class="inspector-col">
+        <div class="inspector-inner">
+          <h2>Run-Detail</h2>
+          <pre id="detail">Klick auf einen Run in der Historie.</pre>
+        </div>
+      </div>
+      <div class="inspector-col">
+        <div class="inspector-inner">
+          <h2>Zyklen dieses Runs</h2>
+          <div id="cycle-list" style="max-height:340px;overflow:auto;">
+            <div style="color:var(--dim);font-size:13px;">Run in der Historie auswählen.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="inspector-grid">
+      <div class="inspector-inner" style="grid-column:1/-1;">
+        <h2>Prompt &amp; LLM-Output <span id="prompt-cycle" style="color:var(--accent);"></span> <span id="llm-out-cycle" style="color:var(--accent);"></span></h2>
+        <details id="prompt-box"><summary>System- und User-Prompt anzeigen</summary>
+          <pre id="prompt-content" style="max-height:220px;">–</pre>
+        </details>
+        <div style="margin-top:10px;"></div>
+        <pre id="llm-output" style="max-height:340px;">– (erscheint, sobald der Agent antwortet)</pre>
+        <div style="margin-top:10px;"></div>
+        <h2 style="margin-top:0;">Bewertung (GNATprove) dieses Zyklus</h2>
+        <pre id="cycle-verdict" style="max-height:120px;">–</pre>
+      </div>
+    </div>
+  </details>
+
+  <div class="panel" style="grid-column:span 2;">
+    <h2>Meine Notizen &amp; Checkliste (auto-gespeichert)</h2>
+    <textarea id="notes" placeholder="Checklisten, Beobachtungen, To-dos… wird 1s nach Tipppause gespeichert."
+      style="width:100%;min-height:220px;background:#12121a;color:var(--fg);border:1px solid var(--line);
+             border-radius:8px;padding:10px;font-family:ui-monospace,monospace;font-size:13px;"></textarea>
+    <div style="margin-top:6px;font-size:12px;color:var(--dim);" id="notes-status">–</div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script>
+Chart.defaults.font.family = "'Inter', ui-sans-serif, system-ui, sans-serif";
+Chart.defaults.font.size = 12;
+Chart.defaults.color = "#8b92a8";
+Chart.defaults.borderColor = "rgba(36,42,60,.7)";
+Chart.defaults.plugins.legend.labels.boxWidth = 12;
+Chart.defaults.plugins.legend.labels.usePointStyle = true;
+</script>
+<script>
+const PHASE_LABEL = {idle:"Idle", llm_call:"LLM-Call läuft…", apply_edit:"Edit anwenden…",
+  gnatprove:"GNATprove läuft…", gate:"Gate-Prüfung…", done:"Fertig", starting:"Start…"};
+
+let convChart = null;
+
+async function fetchJson(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " -> " + r.status);
+  return r.json();
+}
+
+function fmtCost(usd) { return usd == null ? "–" : (usd >= 1 ? "$"+usd.toFixed(2) : "$"+usd.toFixed(4)); }
+
+// Reason kuerzen fuer Anzeige: "api_error: OpenRouter HTTP 400: {...}" -> "api_error"
+// (volle Meldung via Tooltip/Detail sichtbar)
+function fmtReason(reason) {
+  if (!reason) return "";
+  const short = String(reason).split(":")[0];
+  return short === "api_error" ? "API-Fehler" :
+         short === "queue_error" ? "Queue-Fehler" :
+         short === "max_cycles" ? "max. Zyklen" :
+         short === "gate_passed" ? "bestanden" :
+         short === "stopped_by_user" ? "vom Nutzer gestoppt" :
+         short;
+}
+
+let MODELS = [];          // [{id, name}] von /api/models
+let modelLoaded = false;
+
+async function loadModels() {
+  if (modelLoaded) return;
+  modelLoaded = true;
+  try {
+    MODELS = await fetchJson("/api/models");
+    const sel = document.getElementById("model-select");
+    sel.innerHTML = "";
+    // Gruppen nach Provider (Prefix vor "/")
+    const groups = {};
+    for (const m of MODELS) {
+      const p = m.id.includes("/") ? m.id.split("/")[0] : "weitere";
+      (groups[p] = groups[p] || []).push(m);
+    }
+    const keys = Object.keys(groups).sort();
+    for (const k of keys) {
+      if (keys.length > 1) {
+        const og = document.createElement("optgroup");
+        og.label = k;
+        for (const m of groups[k]) {
+          const o = document.createElement("option");
+          o.value = m.id;
+          o.textContent = m.name || m.id;
+          og.appendChild(o);
+        }
+        sel.appendChild(og);
+      } else {
+        for (const m of groups[k]) {
+          const o = document.createElement("option");
+          o.value = m.id;
+          o.textContent = m.name || m.id;
+          sel.appendChild(o);
+        }
+      }
+    }
+    // zuletzt gewaehltes Modell vorauswaehlen (localStorage)
+    const saved = localStorage.getItem("bench_model");
+    if (saved && MODELS.some(m => m.id === saved)) sel.value = saved;
+    else if (MODELS.some(m => m.id === "openai/gpt-4o-mini")) sel.value = "openai/gpt-4o-mini";
+    sel.addEventListener("change", () =>
+      localStorage.setItem("bench_model", sel.value));
+  } catch (e) { console.warn("Modelle nicht ladbar:", e); modelLoaded = false; }
+}
+
+// ===== Task-Auswahl-Dropdown (Mehrfachauswahl) neben dem Modell-Dropdown =====
+// EXECUTABLE_TASKS: vom Server geladen (/api/executable-tasks), Fallback unten.
+let EXECUTABLE_TASKS = new Set(["demo_arrays_real", "toy_increment"]);
+let selectedTasks = new Set();
+let _suitesCache = [];
+
+// ===== Campaign-Auswahl (M5): eingefrorene Task-Saetze fuer vergleichbare Runs =====
+let CAMPAIGNS = [];      // /api/campaigns
+let _campaignTasksCache = {};  // campaign_id -> [task_id] mit drift Flag
+
+async function loadCampaigns() {
+  const sel = document.getElementById("campaign-select");
+  try {
+    CAMPAIGNS = await fetchJson("/api/campaigns");
+  } catch (e) { return; }
+  _campaignTasksCache = {};
+  const savedSel = localStorage.getItem("bench_campaign") || "";
+  sel.innerHTML = "<option value=\"\">ohne Campaign</option>";
+  for (const c of CAMPAIGNS) {
+    _campaignTasksCache[c.campaign_id] = c.tasks;
+    const o = document.createElement("option");
+    o.value = c.campaign_id;
+    const driftMark = c.drift_tasks ? " ⚠" : "";
+    o.textContent = `${c.name}${driftMark} (${c.tasks.length} Task${c.tasks.length > 1 ? "s" : ""})`;
+    o.title = `Campaign ${c.campaign_id}\n`
+            + `eingefroren: ${c.frozen_at}\n`
+            + `Toolchain: ${c.toolchain || "-"}\n`
+            + (c.drift_tasks
+                ? `⚠ ${c.drift_tasks} Task(s) wurde(n) seit dem Freeze geändert!`
+                : "Stimmt mit aktuellen Task-Verzeichnissen überein.");
+    sel.appendChild(o);
+  }
+  if (savedSel && CAMPAIGNS.some(c => c.campaign_id === savedSel)) sel.value = savedSel;
+  else sel.value = "";
+}
+
+function currentCampaignId() {
+  return document.getElementById("campaign-select").value || "";
+}
+
+function syncCampaignSelectionToTasks() {
+  // Campaign gewaehlt -> deren Tasks auswaehlen (ueberschreibt manuelle Auswahl
+  // nur, wenn der Nutzer den Wechsel bestaetigt)
+  const cid = currentCampaignId();
+  if (!cid) return;
+  const tasks = _campaignTasksCache[cid] || [];
+  const ids = tasks.map(t => t.task_id).filter(id => EXECUTABLE_TASKS.has(id));
+  const drifted = tasks.filter(t => t.drift).map(t => t.task_id);
+  selectedTasks = new Set(ids);
+  syncCheckboxes();
+  updateTaskBadge();
+  if (drifted.length) {
+    alert(`⚠ Aufgaben-Drift in Campaign '${cid}':\n`
+          + `${drifted.join(", ")} wurde(n) seit dem Freeze geändert.\n`
+          + `Der Start wird vom Server abgewiesen (HTTP 409), bis neu eingefroren wurde.`);
+  }
+}
+
+async function refreshCampaigns() {
+  try {
+    CAMPAIGNS = await fetchJson("/api/campaigns");
+  } catch (e) { return; }
+}
+
+async function loadExecutables() {
+  try {
+    EXECUTABLE_TASKS = new Set(await fetchJson("/api/executable-tasks"));
+  } catch (e) { /* Fallback: Initialwert bleibt */ }
+}
+
+function updateTaskBadge() {
+  const badge = document.getElementById("task-select-count");
+  const n = selectedTasks.size;
+  badge.style.display = n ? "inline-block" : "none";
+  badge.textContent = String(n);
+}
+
+async function renderTaskPanel() {
+  const panel = document.getElementById("task-select-panel");
+  let rows = [];
+  try { rows = await fetchJson("/api/benchmarks"); } catch (e) { /* noop */ }
+  if (!rows.length) {
+    panel.innerHTML = "<div style='color:var(--dim);font-size:13px;'>Keine Benchmarks geladen.</div>";
+    return;
+  }
+  _suitesCache = rows;
+  panel.innerHTML = "";
+  const bar = document.createElement("div");
+  bar.style.cssText = "display:flex;gap:8px;align-items:center;margin-bottom:8px;";
+  bar.innerHTML = `
+    <button class="refresh" style="background:var(--line);" onclick="selectAllTasks(true)">alle auswählen</button>
+    <button class="refresh" style="background:var(--line);" onclick="selectAllTasks(false)">abwählen</button>
+    <span style="margin-left:auto;color:var(--dim);font-size:11px;">Mehrfachauswahl · Checkboxen</span>`;
+  panel.appendChild(bar);
+
+  // Ausfuehrbare Tasks, die in keiner Suite stecken, als eigene Gruppe
+  const inSuites = new Set(rows.flatMap(s => s.tasks.map(t => t.task_id)));
+  const orphans = [...EXECUTABLE_TASKS].filter(id => !inSuites.has(id));
+
+  for (const suite of rows) {
+    const suiteDiv = document.createElement("div");
+    suiteDiv.style.cssText = "margin-bottom:10px;";
+    const head = document.createElement("label");
+      "border-radius:6px;font-weight:600;font-size:12px;";
+    const allEx = suite.tasks.filter(t => EXECUTABLE_TASKS.has(t.task_id));
+    const allOn = allEx.length && allEx.every(t => selectedTasks.has(t.task_id));
+    head.innerHTML = `<input type="checkbox" class="suite-ck" data-suite="${suite.benchmark_id}"
+        ${allOn ? "checked" : ""}>
+      <span class="mono">${suite.name}</span>
+      <span style="margin-left:auto;color:var(--dim);font-weight:400;">${suite.task_count} Tasks</span>`;
+    head.querySelector(".suite-ck").onchange = () => {
+      for (const t of suite.tasks) {
+        if (EXECUTABLE_TASKS.has(t.task_id)) {
+          head.querySelector(".suite-ck").checked
+            ? selectedTasks.add(t.task_id) : selectedTasks.delete(t.task_id);
+        }
+      }
+      syncCheckboxes();
+    };
+    suiteDiv.appendChild(head);
+    for (const t of suite.tasks) {
+      const executable = EXECUTABLE_TASKS.has(t.task_id);
+      const row = document.createElement("label");
+      row.style.cssText = "display:flex;align-items:center;gap:8px;padding:3px 6px 3px 24px;" +
+        "font-size:12px;border-radius:6px;cursor:pointer;" + (executable ? "" : "opacity:.5;");
+      row.title = executable ? "ausführbar — ankreuzbar"
+                             : "nicht ausführbar (kein Harness registriert)";
+      row.innerHTML = `<input type="checkbox" class="task-ck" data-task="${t.task_id}"
+          ${selectedTasks.has(t.task_id) ? "checked" : ""} ${executable ? "" : "disabled"}>
+        <span class="mono">${t.task_id}</span>
+        <span style="margin-left:auto;color:var(${executable ? "--ok" : "--dim"});font-size:11px;">
+          ${executable ? "▶ ausführbar" : "(nur Anzeige)"}</span>`;
+      row.querySelector(".task-ck").onchange = (ev) => {
+        ev.target.checked ? selectedTasks.add(t.task_id) : selectedTasks.delete(t.task_id);
+        updateTaskBadge();
+        updateSuiteCheckbox(suite);
+      };
+      suiteDiv.appendChild(row);
+    }
+    panel.appendChild(suiteDiv);
+  }
+
+  // Orphan-Gruppe: ausfuehrbare Tasks ohne Suite-Zuordnung
+  if (orphans.length) {
+    const orphDiv = document.createElement("div");
+    orphDiv.style.cssText = "margin-bottom:10px;border-top:1px dashed var(--line);padding-top:8px;";
+    const head = document.createElement("label");
+    head.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 6px;cursor:pointer;" +
+      "border-radius:6px;font-weight:600;font-size:12px;";
+    const allOn = orphans.every(id => selectedTasks.has(id));
+    head.innerHTML = `<input type="checkbox" class="orph-ck"
+        ${allOn ? "checked" : ""}>
+      <span style="color:var(--warn);">⚡ Ohne Suite</span>
+      <span style="margin-left:auto;color:var(--dim);font-weight:400;">${orphans.length} ausführbare Tasks</span>`;
+    head.querySelector(".orph-ck").onchange = () => {
+      head.querySelector(".orph-ck").checked
+        ? orphans.forEach(id => selectedTasks.add(id))
+        : orphans.forEach(id => selectedTasks.delete(id));
+      syncCheckboxes();
+    };
+    orphDiv.appendChild(head);
+    for (const id of orphans) {
+      const row = document.createElement("label");
+      row.style.cssText = "display:flex;align-items:center;gap:8px;padding:3px 6px 3px 24px;" +
+        "font-size:12px;border-radius:6px;cursor:pointer;";
+      row.innerHTML = `<input type="checkbox" class="task-ck" data-task="${id}"
+          ${selectedTasks.has(id) ? "checked" : ""}>
+        <span class="mono">${id}</span>
+        <span style="margin-left:auto;color:var(--ok);font-size:11px;">▶ ausführbar</span>`;
+      row.querySelector(".task-ck").onchange = (ev) => {
+        ev.target.checked ? selectedTasks.add(id) : selectedTasks.delete(id);
+        updateTaskBadge();
+        const ck = orphDiv.querySelector(".orph-ck");
+        ck.checked = orphans.every(o => selectedTasks.has(o));
+        ck.indeterminate = !ck.checked && orphans.some(o => selectedTasks.has(o));
+      };
+      orphDiv.appendChild(row);
+    }
+    panel.appendChild(orphDiv);
+  }
+
+  updateTaskBadge();
+}
+
+function updateSuiteCheckbox(suite) {
+  const ck = document.querySelector(`.suite-ck[data-suite="${suite.benchmark_id}"]`);
+  if (!ck) return;
+  const ex = suite.tasks.filter(t => EXECUTABLE_TASKS.has(t.task_id));
+  const picked = ex.filter(t => selectedTasks.has(t.task_id));
+  ck.checked = ex.length > 0 && picked.length === ex.length;
+  ck.indeterminate = picked.length > 0 && picked.length < ex.length;
+}
+
+function syncCheckboxes() {
+  document.querySelectorAll(".task-ck").forEach(ck => {
+    if (!ck.disabled) ck.checked = selectedTasks.has(ck.dataset.task);
+  });
+  document.querySelectorAll(".suite-ck").forEach(ck => {
+    const suite = _suitesCache.find(s => s.benchmark_id === ck.dataset.suite);
+    if (suite) updateSuiteCheckbox(suite);
+  });
+}
+
+function selectAllTasks(on) {
+  if (!on) { selectedTasks.clear(); syncCheckboxes(); updateTaskBadge(); return; }
+  for (const s of _suitesCache) {
+    for (const t of s.tasks) {
+      if (EXECUTABLE_TASKS.has(t.task_id)) selectedTasks.add(t.task_id);
+    }
+  }
+  syncCheckboxes();
+  updateTaskBadge();
+}
+
+function toggleTaskDropdown(ev) {
+  if (ev) ev.stopPropagation();
+  const panel = document.getElementById("task-select-panel");
+  const show = panel.style.display === "none";
+  panel.style.display = show ? "block" : "none";
+  if (show) renderTaskPanel();
+}
+
+// Campaign-Wechsel: Tasks der Campaign vorab markieren
+document.addEventListener("DOMContentLoaded", () => {
+  const csel = document.getElementById("campaign-select");
+  if (csel) {
+    csel.addEventListener("change", () => {
+      localStorage.setItem("bench_campaign", csel.value);
+      syncCampaignSelectionToTasks();
+    });
+  }
+});
+
+// Klick außerhalb schließt das Dropdown
+document.addEventListener("click", (ev) => {
+  const wrap = document.getElementById("task-select-wrap");
+  if (wrap && !wrap.contains(ev.target)) {
+    document.getElementById("task-select-panel").style.display = "none";
+  }
+});
+
+async function stopBenchRun() {
+  const btn = document.getElementById("run-stop-btn");
+  if (!confirm("Laufenden Run stoppen?\n\nDer aktuelle Zyklus wird noch abgeschlossen (inkl. GNATprove), danach endet der Run mit reason='stopped_by_user'. Die Queue wird geleert.")) return;
+  btn.disabled = true;
+  btn.textContent = "⏳ stoppt…";
+  try {
+    const r = await fetch("/api/run/stop", { method: "POST" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.status);
+    btn.textContent = "⏳ läuft aus…";
+  } catch (e) {
+    alert("Stopp fehlgeschlagen: " + e.message);
+    btn.disabled = false;
+    btn.textContent = "■ Stopp";
+  }
+}
+
+async function startBenchRun() {
+  const btn = document.getElementById("run-start-btn");
+  const model = document.getElementById("model-select").value;
+  // Auswahl: Task-Dropdown (Mehrfachauswahl) hat Vorrang, sonst Auswahl aus Aufgaben-Box
+  let taskIds = [...selectedTasks];
+  if (!taskIds.length) {
+    const taskEl = document.querySelector("#task-list-selected .selected-task");
+    if (taskEl) taskIds = [taskEl.dataset.taskId];
+  }
+  if (!taskIds.length) {
+    alert("Bitte Tasks im Dropdown 'Tasks waehlen' ankreuzen (oder in der Aufgaben-Box Benchmark + Task auswaehlen).");
+    return;
+  }
+  // Max-Zyklen aus dem Regler im Header (leer = Task-Standard)
+  const mcRaw = document.getElementById("max-cycles-input").value.trim();
+  let maxCycles = mcRaw === "" ? null : parseInt(mcRaw, 10);
+  if (mcRaw !== "" && (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 99)) {
+    alert("Max-Zyklen muss eine ganze Zahl zwischen 1 und 99 sein (oder leer = Task-Standard).");
+    return;
+  }
+  const bad = taskIds.filter(id => !EXECUTABLE_TASKS.has(id));
+  if (bad.length) {
+    alert(`Nicht ausfuehrbar (ohne Harness): ${bad.join(", ")}\nAusfuehrbar: ${[...EXECUTABLE_TASKS].join(", ")}`);
+    return;
+  }
+  const campaignId = currentCampaignId();
+  if (campaignId) {
+    // Campaign gewaehlt: Task-Set pruefen (muss dem eingefrorenen Satz entsprechen)
+    const campTasks = (_campaignTasksCache[campaignId] || [])
+      .map(t => t.task_id).filter(id => EXECUTABLE_TASKS.has(id));
+    const extra = taskIds.filter(id => !campTasks.includes(id));
+    const missing = campTasks.filter(id => !taskIds.includes(id));
+    if (extra.length || missing.length) {
+      const parts = [];
+      if (missing.length) parts.push(`fehlt/fehlen: ${missing.join(", ")}`);
+      if (extra.length) parts.push(`nicht in Campaign: ${extra.join(", ")}`);
+      const useCamp = confirm(`Auswahl weicht von Campaign '${campaignId}' ab (${parts.join("; ")}).\n\n`
+              + `OK = Campaign-Tasks auswählen und starten,\nAbbrechen = zurück zur Auswahl.`);
+      if (!useCamp) return;
+      taskIds = campTasks;
+      selectedTasks = new Set(campTasks);
+      syncCheckboxes(); updateTaskBadge();
+    }
+  }
+  const campLine = campaignId ? campaignId : "ohne (normaler Run)";
+  if (!confirm(`Benchmark-Run(s) starten?\n\nModell:      ${model}\nTasks:       ${taskIds.join(", ")}\nCampaign:    ${campLine}\nMax-Zyklen:  ${maxCycles ?? "Task-Standard"}\n\n(Kostet echte API-Tokens via OpenRouter.)`))
+    return;
+  btn.disabled = true;
+  btn.textContent = "⏳ startet…";
+  try {
+    // Mehrfach-Auswahl -> Queue; Einzel-Auswahl -> klassischer Sofort-Start
+    const multi = taskIds.length > 1;
+    const url = multi ? "/api/run/enqueue" : "/api/run/start";
+    const payload = multi ? {items: taskIds.map(id => ({task_id: id, model})), max_cycles: maxCycles, campaign_id: campaignId}
+                          : {task_id: taskIds[0], model, max_cycles: maxCycles, campaign_id: campaignId};
+    const r = await fetch(url, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      // 409 = Hash-Drift zwischen Freeze und aktuellem Task-Stand
+      if (r.status === 409) {
+        alert("⛔ " + (d.detail || "Aufgaben-Drift erkannt") +
+              "\n\nDie Aufgaben wurden seit dem Freeze geändert. Bitte neu freezen:\n" +
+              "  .venv/bin/python -m bench.cli freeze <campaign_id>");
+        btn.disabled = false;
+        btn.textContent = "▶ Run starten";
+        return;
+      } else {
+        throw new Error(d.detail || r.status);
+      }
+    }
+    btn.textContent = multi ? `🔄 ${taskIds.length} Runs in Queue` : "🔄 läuft…";
+    pollState();  // Live-Anzeige anstossen
+  } catch (e) {
+    alert("Start fehlgeschlagen: " + e.message);
+    btn.disabled = false;
+    btn.textContent = "▶ Run starten";
+  }
+}
+
+function fmtDur(sec) {
+  if (sec == null) return "–";
+  if (sec < 60) return sec.toFixed(0) + "s";
+  if (sec < 3600) return Math.floor(sec/60) + ":" + String(Math.round(sec%60)).padStart(2,"0") + "min";
+  return Math.floor(sec/3600) + ":" + String(Math.floor(sec%3600/60)).padStart(2,"0") + "h";
+}
+
+// ===== Pipeline-Diagramm: LLM <=> GNATprove -> Fertig / Abbruch =====
+// Hinweis: Phase apply_edit hat keine eigene Stage-Box mehr (entfernt);
+// sie laeuft zwischen LLM und GNATprove und erhitzt nur den Loop.
+const STAGE_IDS = ["llm_call", "gnatprove", "done", "abort"];
+
+function renderPipeline(state) {
+  const phase = state.phase || "idle";
+  const failed = state.success === false &&
+    ["max_cycles", "stopped_by_user"].includes(state.reason);
+  for (const id of STAGE_IDS) {
+    const el = document.getElementById("stage-" + id);
+    if (!el) continue;
+    el.classList.remove("active", "failed");
+  }
+  const activeIdx = STAGE_IDS.indexOf(phase);
+  // Bidirektionale Schleife (LLM<=>GNATprove): heiss waehrend der Arbeitsphasen
+  const working = ["llm_call", "apply_edit", "gnatprove"].includes(phase);
+  for (const id of ["pipe-loop", "pipe-loop-fwd",
+                    "pipe-loop-label", "pipe-loop-fwd-label"]) {
+    document.getElementById(id)?.classList.toggle("hot", working);
+  }
+  // Abbruch-Zweig: Pfeil ist immer sichtbar (Struktur), nur der Fail-Zustand
+  // wird getoggelt (roter Glow + volle Deckkraft statt gedimmt)
+  const abortArrow = document.getElementById("pipe-abort-arrow");
+  const abortLbl = document.getElementById("pipe-abort-label");
+  abortArrow.classList.toggle("failed", failed);
+  abortLbl.classList.toggle("failed", failed);
+  if (activeIdx === -1) return;  // idle/starting: nichts markieren
+  if (phase === "done") {
+    if (failed) document.getElementById("stage-abort")?.classList.add("failed");
+    else document.getElementById("stage-done")?.classList.add("active");
+  } else {
+    // apply_edit hat keine eigene Box mehr (entfernt): visuell beim LLM
+    // einordnen — der Loop-Pfeil ist in dieser Phase weiterhin "heiss".
+    const stage = phase === "apply_edit" ? "llm_call" : phase;
+    document.getElementById("stage-" + stage)?.classList.add("active");
+  }
+}
+
+async function pollState() {
+  try {
+    const s = await fetchJson("/api/state");
+    const ph = PHASE_LABEL[s.phase] || s.phase;
+    document.getElementById("phase").textContent = ph;
+    renderPipeline(s);
+    if (s.run_id) {
+      document.getElementById("meta").textContent =
+        `${s.run_id}  ·  ${s.model||""}`;
+      document.getElementById("k-cycle").textContent = s.cycle ?? "–";
+      document.getElementById("k-cycle-max").textContent = "/ " + (s.max_cycles ?? "?");
+      const lc = s.last_cycle;
+      if (lc) {
+        document.getElementById("k-vcs").textContent = lc.open_vcs ?? 0;
+        document.getElementById("k-vcs-sub").textContent = `bewiesen: ${lc.proved_vcs ?? 0} · ${Math.round(lc.wall_s||0)}s`;
+        document.getElementById("k-cost").textContent = fmtCost(lc.cost_usd);
+      }
+      document.getElementById("k-status").textContent = s.success === true ? "GRÜN" :
+        (s.phase === "done" ? fmtReason(s.reason) : "läuft");
+      // Stop-Knopf nur zeigen, wenn tatsächlich etwas läuft
+      const stopBtn = document.getElementById("run-stop-btn");
+      if (stopBtn) {
+        const isRunning = s.phase && !["done", "idle", "starting"].includes(s.phase);
+        stopBtn.style.display = isRunning ? "inline-block" : "none";
+        if (!isRunning) {
+          stopBtn.disabled = false;
+          stopBtn.textContent = "■ Stopp";
+        }
+      }
+      document.getElementById("k-workspace").textContent = (s.workspace||"").split("/").slice(-1)[0];
+      // Live-Stoppuhr der aktuellen Phase (Header neben dem Phase-Pill).
+      // state.json wird nur bei Phasenwechsel geschrieben -> Basiswert hier
+      // cachen und lokal weiterzaehlen (Rendering im 500ms-Ticker unten).
+      phaseClock.running = s.phase_elapsed_s != null &&
+                           s.phase !== "done" && s.phase !== "idle";
+      const ck = (s.run_id || "?") + "|" + s.phase;
+      if (phaseClock.key !== ck) {
+        phaseClock.key = ck;
+        phaseClock.base = s.phase_elapsed_s || 0;
+        phaseClock.recvAt = Date.now();
+      }
+      // Konvergenzkurve braucht Zyklus-Historie: aus state.last_cycle + results rekonstruieren
+      if (lc) { appendConvPoint(s.run_id, lc); }
+      if (s.unproved_list && s.unproved_list.length) {
+        document.getElementById("feedback").textContent = s.unproved_list.join("\n");
+      } else if (s.phase === "done" && s.success) {
+        document.getElementById("feedback").textContent = "Alle Checks bewiesen ✅";
+      }
+      // Aktuellen LLM-Output anzeigen — aber NUR, wenn im Inspektor kein
+      // alter Zyklus angepinnt ist (sonst ueberschreibt der 2s-Poll die
+      // Auswahl des Nutzers, s. Doku "Live-Overwrite-Bug").
+      // Guard 2+3 (M8): Nur live syncen, wenn (a) der angezeigte Run der
+      // laufende ist (run_id-Vergleich, nicht nur Zyklusnummer — sonst
+      // ueberschreibt ein STALES state.json eines Alt-Runs die Anzeige,
+      // weil Zyklusnummern wie "1" quasi immer kollidieren) und (b) der
+      // Run wirklich noch laeuft (phase != done).
+      const runningCycle = s.last_cycle?.cycle ?? s.cycle;
+      const runningHere = !currentRunFile ||
+                          currentRunFile === (s.run_id + ".json");
+      const liveOk = runningHere &&
+                     s.phase !== "done" &&
+                     (inspectedCycleNum == null ||
+                      inspectedCycleNum === runningCycle);
+      if (liveOk && typeof s.llm_output === "string" && s.llm_output.length) {
+        document.getElementById("llm-output").textContent = s.llm_output;
+      }
+    }
+  } catch (e) { console.warn(e); }
+}
+
+// Konvergenzkurve: sammelt Punkte pro run_id (aus state-polls)
+const convData = {};
+let convSignature = "";  // aenderungserkennung: kein re-render ohne neue daten
+
+function appendConvPoint(runId, lc) {
+  const pts = convData[runId] = convData[runId] || [];
+  if (pts.length < lc.cycle) pts.push({x: lc.cycle, y: lc.open_vcs});
+  renderConv();
+}
+
+function renderConv() {
+  const runs = Object.entries(convData).filter(([_,v])=>v.length);
+  document.getElementById("conv-empty").style.display = runs.length ? "none":"block";
+  if (!runs.length) return;
+
+  // Signature vergleichen: bei unveranderten Daten NICHTS tun (kein Flackern)
+  const sig = runs.map(([rid, pts]) =>
+    rid + ":" + pts.map(p => p.x + "," + p.y).join(";")).join("|");
+  if (sig === convSignature) return;
+  convSignature = sig;
+
+  const PALETTE = ["#6d4aff","#4f8bff","#34d399","#fbbf24","#f87171","#22d3ee","#c084fc"];
+  const datasets = runs.map(([rid, pts], i) => ({
+    label: rid.split("_").slice(-1)[0] + " #" + rid.slice(0,8),
+    data: pts.map(p=>({x:p.x,y:p.y})),
+    borderColor: PALETTE[i % PALETTE.length],
+    backgroundColor: PALETTE[i % PALETTE.length] + "33",
+    borderWidth: 2,
+    pointRadius: 3,
+    pointHoverRadius: 5,
+    tension: 0.25,
+    fill: false,
+  }));
+  const ctx = document.getElementById("conv").getContext("2d");
+
+  if (convChart) {
+    // In-place Update: keine Zerstoerung, keine Animations-Neustarts
+    convChart.data.datasets = datasets;
+    convChart.update("none");
+    return;
+  }
+  convChart = new Chart(ctx, {
+    type: "line",
+    data: { datasets },
+    options: {
+      parsing:false,
+      animation: false,          // keine (Re-)Animationsflackererei
+      interaction: { mode: "nearest", intersect: false },
+      scales: {
+        x: { title:{display:true,text:"Zyklus"}, ticks:{precision:0}, type:"linear",
+             grid: { color: "rgba(36,42,60,.45)" } },
+        y: { title:{display:true,text:"Offene VCs"}, beginAtZero:true,
+             grid: { color: "rgba(36,42,60,.45)" } }
+      },
+      plugins: { legend: { display: runs.length>1 } }
+    }
+  });
+}
+
+// ===== Aufgaben-Box: Benchmarks links, Tasks des gewaehlten Benchmarks rechts =====
+let selectedBenchmark = null;
+let userPickedBenchmark = false;  // nach manueller Auswahl nicht mehr automatisch wechseln
+let activeTask = null;            // {task_id, subject} — wo ist/waren wir zuletzt?
+
+async function refreshActiveTask() {
+  try {
+    const [state, all] = await Promise.all([
+      fetchJson("/api/state"), fetchJson("/api/tasks")]);
+    let tid = state.task_id || null;
+    if (!tid) {
+      // kein aktiver Run: die Aufgabe mit dem letzten Run nehmen
+      let last = null;
+      for (const t of all) {
+        if (!last || (t.last_run_at || "") > (last.last_run_at || "")) last = t;
+      }
+      tid = last ? last.task_id : null;
+    }
+    const t = all.find(x => x.task_id === tid);
+    activeTask = t ? {task_id: t.task_id,
+                      running: !!state.run_id && state.phase !== "done" && state.phase !== "idle"}
+                   : null;
+  } catch (e) { console.warn(e); activeTask = null; }
+}
+
+async function pollAufgabenBox() {
+  try {
+    await refreshActiveTask();
+    const rows = await fetchJson("/api/benchmarks");
+    const list = document.getElementById("benchmark-list");
+    if (!rows.length) {
+      list.innerHTML = "<div style='color:var(--dim);font-size:13px;'>Noch keine Benchmarks.</div>";
+      return;
+    }
+    // Auto-Auswahl: Suite des aktiven/letzten Tasks, sonst erste Suite
+    const activeSuite = activeTask && rows.find(b => b.tasks.some(t => t.task_id === activeTask.task_id));
+    if (!userPickedBenchmark || !rows.some(b => b.benchmark_id === selectedBenchmark)) {
+      selectedBenchmark = activeSuite ? activeSuite.benchmark_id : rows[0].benchmark_id;
+    }
+    list.innerHTML = "";
+    for (const b of rows) {
+      const div = document.createElement("div");
+      div.style.cssText = "padding:7px 9px;border:1px solid var(--line);border-radius:7px;" +
+        "margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;" +
+        "align-items:center;font-size:12px;";
+      if (b.benchmark_id === selectedBenchmark) div.style.borderColor = "var(--accent)";
+      // GRUENER Rahmen: Suite enthaelt den aktiven/letzten Task
+      if (activeSuite && b.benchmark_id === activeSuite.benchmark_id) {
+        div.style.border = "2px solid var(--ok)";
+        if (activeTask.running) div.style.boxShadow = "0 0 8px rgba(74,222,128,.4)";
+      }
+      const rate = b.runs_total ? Math.round(100 * (b.runs_ok||0) / b.runs_total) : 0;
+      const marker = (activeSuite && b.benchmark_id === activeSuite.benchmark_id)
+        ? (activeTask.running ? ' <span class="ok">◀ läuft</span>' : ' <span class="ok">• letzte</span>')
+        : "";
+      div.innerHTML = `<span class="mono">${b.name}${marker}</span>` +
+        `<span style="color:var(--dim)">${b.task_count} Task${b.task_count!==1?"s":""} · ` +
+        `${b.runs_ok||0}/${b.runs_total} ✓ (${rate}%)</span>`;
+      div.onclick = async () => {
+        selectedBenchmark = b.benchmark_id;
+        userPickedBenchmark = true;
+        await pollAufgabenBox();
+        await loadTasksOfBenchmark();
+      };
+      list.appendChild(div);
+    }
+      const name = rows.find(b => b.benchmark_id === selectedBenchmark);
+    const suite = activeSuite || null;
+    const label = (suite && suite.name) || (name ? name.name : selectedBenchmark);
+    document.getElementById("selected-benchmark").textContent = label;
+  } catch (e) { console.warn(e); }
+}
+
+async function loadTasksOfBenchmark() {
+  const box = document.getElementById("task-list-selected");
+  if (!selectedBenchmark) return;
+  try {
+    const rows = await fetchJson("/api/benchmark/" + encodeURIComponent(selectedBenchmark));
+    if (!rows.length) {
+      box.innerHTML = "<div style='color:var(--dim);font-size:13px;'>Keine Aufgaben in diesem Benchmark.</div>";
+      return;
+    }
+    box.innerHTML = "";
+    // Vorherige Auswahl loeschen, Auswahl beibehalten wenn Task noch da
+    let sel = box.querySelector(".selected-task");
+    const prevSel = sel ? sel.dataset.taskId : null;
+    if (sel) sel = null;
+    for (const t of rows) {
+      const div = document.createElement("div");
+      const exec_ = EXECUTABLE_TASKS.has(t.task_id);
+      div.style.cssText = "padding:7px 9px;border:1px solid var(--line);border-radius:7px;" +
+        "margin-bottom:6px;font-size:12px;" + (exec_ ? "cursor:pointer;" : "opacity:.75;");
+      div.dataset.taskId = t.task_id;
+      if (t.task_id === prevSel) {
+        div.classList.add("selected-task");
+        div.style.borderColor = "var(--accent)";
+        div.style.background = "#2a2a3f";
+      }
+      const verdict = t.runs_total === 0 ? '<span class="warn">noch nicht gelaufen</span>'
+        : (t.runs_ok ? '<span class="ok">✓ gelöst</span>' : '<span class="bad">✗ offen</span>');
+      const isActive = activeTask && t.task_id === activeTask.task_id;
+      if (isActive) {
+        div.style.border = "2px solid var(--ok)";
+        if (activeTask.running) div.style.boxShadow = "0 0 8px rgba(74,222,128,.4)";
+      }
+      const marker = isActive
+        ? (activeTask.running ? ' <span class="ok">◀ läuft</span>' : ' <span class="ok">• letzte</span>')
+        : "";
+      div.innerHTML = `<div style="display:flex;justify-content:space-between;">` +
+        `<span class="mono">${t.task_id}${marker}</span>` +
+        `<span>${verdict}</span></div>` +
+        `<div style="color:var(--dim);margin-top:2px;">Modus ${t.mode} · max ${t.max_cycles} Zyklen · ` +
+        `${t.runs_ok||0}/${t.runs_total} Runs ok${t.models && t.models !== "–" ? " · " + t.models : ""}` +
+        (EXECUTABLE_TASKS.has(t.task_id) ? ' · <span style="color:var(--ok)">▶ ausführbar</span>' : ' · <span style="color:var(--dim)">(nur Anzeige)</span>') + `</div>`;
+      if (exec_) div.onclick = () => {
+        box.querySelectorAll(".selected-task").forEach(e => {
+          e.classList.remove("selected-task");
+          e.style.borderColor = "var(--line)"; e.style.background = "";
+        });
+        div.classList.add("selected-task");
+        div.style.borderColor = "var(--accent)";
+        div.style.background = "#2a2a3f";
+      };
+      box.appendChild(div);
+    }
+  } catch (e) { console.warn(e); }
+}
+
+async function pollTasks() {
+  try {
+    const suites = await fetchJson("/api/benchmarks");
+    const tb = document.getElementById("tasks-body");
+    tb.innerHTML = suites.length ? "" :
+      "<tr><td colspan='7' style='color:var(--dim)'>Noch keine Benchmarks.</td></tr>";
+    for (const b of suites) {
+      const tr = document.createElement("tr");
+      const rate = b.runs_total ? Math.round(100*(b.runs_ok||0)/b.runs_total) : 0;
+      tr.innerHTML = `
+        <td class="mono">${b.name}</td>
+        <td class="mono" style="font-size:11px;">${b.models ?? "–"}</td>
+        <td>${b.task_count}</td>
+        <td>${b.runs_total}</td>
+        <td>${b.runs_ok ?? 0} / ${b.runs_total}</td>
+        <td>${rate}%</td>
+        <td><button class="refresh" onclick="showSuiteTasks('${b.benchmark_id}')">anzeigen</button></td>`;
+      tb.appendChild(tr);
+    }
+  } catch (e) { console.warn(e); }
+}
+
+// Suite-Detail: filtert die Run-Historie auf die Tasks dieser Suite
+let suiteFilter = null;   // null = alle Runs zeigen
+
+async function showSuiteTasks(benchmarkId) {
+  const suites = await fetchJson("/api/benchmarks");
+  const suite = suites.find(b => b.benchmark_id === benchmarkId);
+  if (!suite) return;
+  suiteFilter = new Set(suite.tasks.map(t => t.task_id));
+  // Kopfzeile markieren + Reset-Knopf
+  const h2 = document.querySelector("#runs-panel h2");
+  if (h2) h2.innerHTML = `Run-Historie (results/) — Suite <span style="color:var(--accent)">${suite.name}</span> <button class="refresh" style="background:var(--line);margin-left:8px;" onclick="clearSuiteFilter()">× Filter entfernen</button>`;
+  await pollRuns();
+  // Aufgaben-Box auf diese Suite setzen
+  selectedBenchmark = benchmarkId;
+  userPickedBenchmark = true;
+  await pollAufgabenBox();
+  await loadTasksOfBenchmark();
+}
+
+async function clearSuiteFilter() {
+  suiteFilter = null;
+  const h2 = document.querySelector("#runs-panel h2");
+  if (h2) h2.textContent = "Run-Historie (results/)";
+  await pollRuns();
+}
+
+async function pollRuns() {
+  let rows = await fetchJson("/api/runs");
+  if (suiteFilter) rows = rows.filter(r => suiteFilter.has(r.task_id));
+  const tb = document.getElementById("runs-body");
+  tb.innerHTML = rows.length ? "" : "<tr><td colspan='11' style='color:var(--dim)'>Keine Runs.</td></tr>";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono">${r.run_id?.slice(0,22)||"?"}</td>
+      <td>${r.task_id||"?"}</td>
+      <td class="mono">${r.model||"?"}</td>
+      <td>${r.success ? '<span class="ok">✓</span>' : `<span class="bad">✗</span> <span title="${String(r.reason||"").replace(/"/g,"&quot;").replace(/</g,"&lt;")}">${fmtReason(r.reason)}</span>`}</td>
+      <td>${r.cycles}</td>
+      <td>${r.tokens}</td>
+      <td class="mono">${fmtDur(r.duration_s)}</td>
+      <td class="mono">${fmtDur(r.llm_s)}</td>
+      <td class="mono">${fmtDur(r.gnat_s)}</td>
+      <td>${fmtCost(r.cost_usd)}</td>
+      <td><button class="refresh" onclick="showDetail('${r.file}')">anzeigen</button></td>`;
+    tb.appendChild(tr);
+  }
+}
+
+let currentRunFile = null;
+let inspectedCycleNum = null;  // angepinnter Zyklus im Inspektor (null = nichts gewählt/Live)
+let promptsByCycle = {};  // cycle -> {system, user}
+
+function renderPrompt(cycle) {
+  const box = document.getElementById("prompt-box");
+  const pre = document.getElementById("prompt-content");
+  const lbl = document.getElementById("prompt-cycle");
+  const p = promptsByCycle[cycle];
+  lbl.textContent = `(Zyklus ${cycle})`;
+  if (!p) {
+    pre.textContent = "(keine Prompts gespeichert – Run vor dieser Änderung)";
+    return;
+  }
+  pre.textContent =
+    (p.system ? "=== SYSTEM ===\n" + p.system + "\n\n" : "")
+    + (p.user ? "=== USER ===\n" + p.user : "");
+}
+
+async function loadPrompts(runFile) {
+  try {
+    const rows = await fetchJson("/api/prompts/" + encodeURIComponent(runFile));
+    promptsByCycle = {};
+    for (const e of rows) promptsByCycle[e.cycle] = e;
+  } catch (e) { console.warn(e); promptsByCycle = {}; }
+}
+
+async function showDetail(file) {
+  const d = await fetchJson("/api/runs/" + encodeURIComponent(file));
+  currentRunFile = file;
+  const lines = [];
+  lines.push(`Run:     ${d.run_id}`);
+  lines.push(`Task:    ${d.task_id}   Modell: ${d.model}`);
+  lines.push(`Status:  ${d.success ? "ERFOLG" : "GESCHEITERT"} (${d.reason})`);
+  if (d.workspace) lines.push(`Workspace: ${d.workspace}`);
+  lines.push("");
+  lines.push("Zyklus-Historie:");
+  lines.push("cycle  open_vcs  proved  wall_s  llm_s  prove_s  tokens_in/out  cost_usd  tampered");
+  for (const c of d.cycles||[]) {
+    lines.push(String(c.cycle).padEnd(6), String(c.open_vcs).padEnd(9),
+      String(c.proved_vcs).padEnd(7), String(Math.round(c.wall_s)).padEnd(7),
+      String((c.llm_wall_s||0).toFixed(1)).padEnd(6),
+      String((c.gnatprove_wall_s||0).toFixed(1)).padEnd(8),
+      `${c.tokens_in}/${c.tokens_out}`.padEnd(14),
+      String(c.cost_usd).padEnd(9), c.tampered ? "JA ⚠" : "nein");
+  }
+  document.getElementById("detail").textContent = lines.join("\n");
+  // Tampering-Banner
+  const tampered = (d.cycles||[]).some(c=>c.tampered);
+  document.getElementById("tamper-banner").style.display = tampered ? "block":"none";
+  // Run-Inspektor oeffnen + Hinweis aktualisieren
+  const insp = document.getElementById("inspector");
+  insp.open = true;
+  const runShort = d.run_id ? d.run_id.slice(0,10) : file;
+  document.getElementById("inspector-hint").textContent =
+    `— Run ${runShort} · ${d.task_id} · ${d.model}`;
+  insp.scrollIntoView({behavior:"smooth", block:"nearest"});
+  await loadPrompts(file);
+  await loadCycles(file);
+}
+
+async function loadCycles(runFile) {
+  try {
+    const cycles = await fetchJson("/api/cycles/" + encodeURIComponent(runFile));
+    const list = document.getElementById("cycle-list");
+    list.innerHTML = "";
+    if (!cycles.length) {
+      list.innerHTML = "<div style='color:var(--dim);font-size:13px;'>Keine Zyklen im Run.</div>";
+      return;
+    }
+    for (const c of cycles) {
+      const div = document.createElement("div");
+      div.className = "cycle-item";
+      div.dataset.cycle = c.cycle;
+      div.style.cssText = "padding:7px 9px;border:1px solid var(--line);border-radius:7px;" +
+        "margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;" +
+        "align-items:center;font-size:12px;";
+      const verdict = (c.open_vcs === 0 && (c.proved_vcs||0) > 0)
+        ? '<span class="ok">✓ grün</span>'
+        : ((c.open_vcs === 0 && (c.proved_vcs||0) === 0)
+            ? '<span class="bad">∅ keine Checks</span>'
+            : (c.tampered ? '<span class="bad">⚠ tamper</span>'
+                          : `<span class="warn">${c.open_vcs} offen</span>`));
+      div.innerHTML = `<span class="mono">Zyklus ${c.cycle}</span> ${verdict}` +
+        `<span style="color:var(--dim)">${Math.round(c.wall_s||0)}s` +
+        ((c.llm_wall_s != null || c.gnatprove_wall_s != null)
+          ? ` <span title="LLM / GNATprove">(\ud83e\udd16 ${(c.llm_wall_s||0).toFixed(0)}s \u00b7 \u2699 ${(c.gnatprove_wall_s||0).toFixed(0)}s)</span>`
+          : ``) + `</span>`;
+      div.onclick = () => showCycle(cycleFrom(cycles, c.cycle));
+      list.appendChild(div);
+    }
+    // Automatisch den letzten Zyklus anzeigen; Pin ruecksetzen (alter Pin
+    // gehoerte zum vorherigen Run bzw. war veraltet)
+    inspectedCycleNum = null;
+    if (cycles.length) showCycle(cycles[cycles.length-1]);
+    else inspectedCycleNum = null;  // Leerer Run: auch pinnen entfaellt -> Live-Modus
+  } catch (e) { console.warn(e); }
+}
+
+function cycleFrom(cycles, n) { return cycles.find(c => c.cycle === n); }
+
+function showCycle(c) {
+  if (!c) return;
+  document.querySelectorAll(".cycle-item").forEach(el => {
+    el.style.borderColor = parseInt(el.dataset.cycle) === c.cycle ? "var(--accent)" : "var(--line)";
+  });
+  document.getElementById("llm-out-cycle").textContent = `(Zyklus ${c.cycle})`;
+  inspectedCycleNum = c.cycle;   // Pin setzen: Live-Update respektiert die Auswahl
+  document.getElementById("llm-output").textContent = c.llm_output || "(keine Modellantwort gespeichert)";
+  renderPrompt(c.cycle);
+  const v = [];
+  v.push(`offene VCs: ${c.open_vcs} | bewiesen: ${c.proved_vcs} | ${Math.round(c.wall_s||0)}s | Tokens ${c.tokens_in}/${c.tokens_out}`);
+  const lw = c.llm_wall_s, gw = c.gnatprove_wall_s;
+  if (lw != null || gw != null)
+    v.push(`⏱ Zeit: LLM ${(lw||0).toFixed(1)}s · GNATprove ${(gw||0).toFixed(1)}s`);
+  if (c.tampered) v.push("⚠ TAMPLING in diesem Zyklus!");
+  if (c.error) v.push("Fehler: " + c.error);
+  if (c.unproved_list && c.unproved_list.length) {
+    v.push(""); v.push("Unproved Checks:");
+    for (const u of c.unproved_list) v.push(u);
+  } else if (c.proved_vcs > 0) v.push("Alle Checks bewiesen ✅");
+  else if (c.open_vcs === 0) v.push("∅ Keine Checks generiert: GNATprove hat nichts zu "
+    + "prüfen gehabt (unvollständiger/ungültiger Code oder SPARK_Mode-Problem). "
+    + "Dies ist KEIN Erfolg – der Agent muss neu liefern.");
+  document.getElementById("cycle-verdict").textContent = v.join("\n");
+}
+
+async function pollAll() {
+  await Promise.all([pollState(), pollRuns(), pollTasks(),
+                     pollAufgabenBox(), loadTasksOfBenchmark()]);
+}
+
+// ===== Notizen: laden + Auto-Save mit 1s Debounce =====
+let notesTimer = null;
+async function loadNotes() {
+  try {
+    const d = await fetchJson("/api/notes");
+    const ta = document.getElementById("notes");
+    if (ta.value !== (d.text||"")) ta.value = d.text || "";
+    document.getElementById("notes-status").textContent = "geladen ✔";
+  } catch (e) { console.warn(e); }
+}
+function notesChanged() {
+  document.getElementById("notes-status").textContent = "speichert…";
+  clearTimeout(notesTimer);
+  notesTimer = setTimeout(saveNotes, 1000);
+}
+async function saveNotes() {
+  const text = document.getElementById("notes").value;
+  const r = await fetch("/api/notes", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({text})
+  });
+  const d = await r.json();
+  document.getElementById("notes-status").textContent = `gespeichert ✔ (${d.chars} Zeichen)`;
+}
+
+document.getElementById("notes").addEventListener("input", notesChanged);
+
+pollAll();
+loadModels();
+loadExecutables();
+loadCampaigns();
+loadNotes();
+// Campaigns alle 30 s auffrischen (Drift-Anzeige aktuell halten)
+setInterval(loadCampaigns, 30000);
+// ===== Live-Stoppuhr der Phase (basis aus pollState, lokal weitergezaehlt) =====
+const phaseClock = { key: null, base: 0, recvAt: 0, running: false };
+
+function renderPhaseClock() {
+  const el = document.getElementById("phase-clock");
+  if (!el) return;
+  if (!phaseClock.running) { el.textContent = ""; return; }
+  const elapsed = phaseClock.base + (Date.now() - phaseClock.recvAt) / 1000;
+  el.textContent = `⏱ ${Math.floor(elapsed/60)}:${String(Math.floor(elapsed)%60).padStart(2,"0")}`;
+}
+setInterval(renderPhaseClock, 500);
+
+setInterval(pollState, 2000);
+setInterval(pollRuns, 8000);
+setInterval(() => { pollAufgabenBox(); loadTasksOfBenchmark(); }, 10000);
+</script>
+</body>
+</html>
