@@ -156,12 +156,18 @@ def _expected_stub_vcs(task_dir: Path) -> set[str]:
 
 
 def _unexpected_vc_files(res, expected: set[str]) -> set[str]:
-    """Dateien mit unproved VCs, die nicht in der erlaubten Liste stehen."""
+    """Dateien mit unproved VCs, die nicht in der erlaubten Liste stehen.
+
+    Zaehlt NACHWEISLICH unproved Checks (kind == "unproved"); Flow-Warnings
+    (kind == "other", z.B. 'V is not initialized') sind Hinweise, keine
+    unproved VCs — sonst scheitert AMBER an Dateien, die gar keinen offenen
+    VC tragen (gefundener Harness-Bug M8, s. DOKU).
+    """
     if not expected:
         return set()
     bad = set()
     for m in res.messages:
-        if not m["proved"]:
+        if not m["proved"] and m.get("kind") == "unproved":
             f = Path(m["file"]).name
             if f not in expected:
                 bad.add(f)

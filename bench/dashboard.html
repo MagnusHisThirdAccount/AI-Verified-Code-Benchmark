@@ -207,12 +207,18 @@
       <text id="pipe-loop-fwd-label" class="pipe-loop-label" x="330" y="30" text-anchor="middle">Code / Edit</text>
       <path id="pipe-loop" class="pipe-loop" d="M 415 74 C 370 116, 280 116, 245 74"/>
       <text id="pipe-loop-label" class="pipe-loop-label" x="330" y="134" text-anchor="middle">Feedback: nächster Zyklus</text>
-      <!-- GNATprove -> Fertig -->
+      <!-- GNATprove pass -> Behavior-Oracle (M10: differenzial gegen Musterloesung) -->
       <line x1="575" y1="55" x2="640" y2="55" class="pipe-arrow"/>
       <text x="608" y="45" class="pipe-label" text-anchor="middle">pass ✓</text>
+      <!-- Oracle -> Fertig (nur verhaltensidentisch zaehlt als Erfolg) -->
+      <line x1="840" y1="55" x2="900" y2="55" class="pipe-arrow"/>
+      <text x="870" y="45" class="pipe-label" text-anchor="middle">match ✓</text>
+      <!-- Oracle -> Abbruch: Behave-Mismatch bei sonst beweisbarem Code -->
+      <line id="pipe-behave-abort" x1="775" y1="80" x2="775" y2="128" class="pipe-error" opacity=".35"/>
+      <text id="pipe-behave-abort-label" x="775" y="100" class="pipe-error-label" text-anchor="middle" opacity=".35">mismatch ×</text>
       <!-- GNATprove -> Abbruch (direkt; Grundpfad immer sichtbar, Rot-Glow bei fail) -->
-      <line id="pipe-abort-arrow" x1="492" y1="80" x2="492" y2="110" class="pipe-error"/>
-      <text id="pipe-abort-label" x="548" y="100" class="pipe-error-label" text-anchor="middle">fail ×</text>
+      <line id="pipe-abort-arrow" x1="492" y1="80" x2="492" y2="128" class="pipe-error"/>
+      <text id="pipe-abort-label" x="492" y="100" class="pipe-error-label" text-anchor="middle">fail ×</text>
       <!-- Stage-Boxen -->
       <g id="stage-llm_call" class="stage">
         <rect x="60" y="30" width="185" height="50" rx="8"/>
@@ -224,15 +230,20 @@
         <text x="497" y="50" text-anchor="middle">GNATprove</text>
         <text x="497" y="66" text-anchor="middle" class="sub">VCs prüfen</text>
       </g>
+      <g id="stage-behavior" class="stage">
+        <rect x="640" y="30" width="135" height="50" rx="8"/>
+        <text x="707" y="50" text-anchor="middle">Oracle</text>
+        <text x="707" y="66" text-anchor="middle" class="sub">Verhalten ≟ Muster</text>
+      </g>
       <g id="stage-done" class="stage">
-        <rect x="640" y="30" width="175" height="50" rx="8"/>
-        <text x="727" y="50" text-anchor="middle">Fertig</text>
-        <text x="727" y="66" text-anchor="middle" class="sub">verifiziert ✓</text>
+        <rect x="900" y="30" width="80" height="50" rx="8"/>
+        <text x="940" y="50" text-anchor="middle">Fertig</text>
+        <text x="940" y="66" text-anchor="middle" class="sub">✓✓</text>
       </g>
       <g id="stage-abort" class="stage">
-        <rect x="420" y="112" width="155" height="46" rx="8"/>
-        <text x="497" y="132" text-anchor="middle">Abbruch</text>
-        <text x="497" y="148" text-anchor="middle" class="sub">zu viele Iterationen</text>
+        <rect x="420" y="128" width="355" height="46" rx="8"/>
+        <text x="597" y="148" text-anchor="middle">Abbruch</text>
+        <text x="597" y="164" text-anchor="middle" class="sub">Beweis-Fail · Behave-Mismatch · max. Zyklen</text>
       </g>
     </svg>
   </div>
@@ -343,7 +354,8 @@ Chart.defaults.plugins.legend.labels.usePointStyle = true;
 </script>
 <script>
 const PHASE_LABEL = {idle:"Idle", llm_call:"LLM-Call läuft…", apply_edit:"Edit anwenden…",
-  gnatprove:"GNATprove läuft…", gate:"Gate-Prüfung…", done:"Fertig", starting:"Start…"};
+  gnatprove:"GNATprove läuft…", behavior:"Oracle: Verhalten vs. Musterlösung…",
+  gate:"Gate-Prüfung…", done:"Fertig", starting:"Start…"};
 
 let convChart = null;
 
@@ -799,12 +811,13 @@ function fmtDur(sec) {
 // ===== Pipeline-Diagramm: LLM <=> GNATprove -> Fertig / Abbruch =====
 // Hinweis: Phase apply_edit hat keine eigene Stage-Box mehr (entfernt);
 // sie laeuft zwischen LLM und GNATprove und erhitzt nur den Loop.
-const STAGE_IDS = ["llm_call", "gnatprove", "done", "abort"];
+const STAGE_IDS = ["llm_call", "gnatprove", "behavior", "done", "abort"];
 
 function renderPipeline(state) {
   const phase = state.phase || "idle";
   const failed = state.success === false &&
     ["max_cycles", "stopped_by_user"].includes(state.reason);
+  const behaveFail = state.reason === "behave_mismatch";
   for (const id of STAGE_IDS) {
     const el = document.getElementById("stage-" + id);
     if (!el) continue;
@@ -821,12 +834,25 @@ function renderPipeline(state) {
   // wird getoggelt (roter Glow + volle Deckkraft statt gedimmt)
   const abortArrow = document.getElementById("pipe-abort-arrow");
   const abortLbl = document.getElementById("pipe-abort-label");
-  abortArrow.classList.toggle("failed", failed);
-  abortLbl.classList.toggle("failed", failed);
+  const proveFail = failed && !behaveFail;
+  abortArrow.classList.toggle("failed", proveFail || behaveFail);
+  abortLbl.classList.toggle("failed", proveFail || behaveFail);
+  // Oracle-Mismatch-Pfad (M10): nur heiss, wenn proof gruen, Verhalten aber abweicht
+  const behaveArrow = document.getElementById("pipe-behave-abort");
+  const behaveLbl = document.getElementById("pipe-behave-abort-label");
+  if (behaveArrow) {
+    behaveArrow.style.opacity = behaveFail ? "1" : ".35";
+    behaveArrow.style.filter = behaveFail ?
+      "drop-shadow(0 0 5px rgba(248,113,113,.55))" : "";
+  }
+  if (behaveLbl) {
+    behaveLbl.style.opacity = behaveFail ? "1" : ".35";
+  }
   if (activeIdx === -1) return;  // idle/starting: nichts markieren
   if (phase === "done") {
-    if (failed) document.getElementById("stage-abort")?.classList.add("failed");
-    else document.getElementById("stage-done")?.classList.add("active");
+    if (behaveFail) document.getElementById("stage-behavior")?.classList.add("failed");
+    else if (failed) document.getElementById("stage-abort")?.classList.add("failed");
+    else if (state.success === true) document.getElementById("stage-done")?.classList.add("active");
   } else {
     // apply_edit hat keine eigene Box mehr (entfernt): visuell beim LLM
     // einordnen — der Loop-Pfeil ist in dieser Phase weiterhin "heiss".

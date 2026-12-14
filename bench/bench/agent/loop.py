@@ -217,6 +217,38 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
         ]})
 
         if result.gate_passed:
+            # M10: Behavior-Oracle NACH GNATprove (proof gruen ist notwendig,
+            # nicht hinreichend): differenzial gegen die Musterloesung.
+            from bench.verify.behavior import check_behavior
+            from bench.tasks.registry import TASKS_DIR as _TASKS_DIR
+            if (_TASKS_DIR / task.task_id / "oracle_driver.ada").exists():
+                _publish_state(run, task, "behavior")
+                try:
+                    behave = check_behavior(_TASKS_DIR / task.task_id, ws)
+                except Exception as e:  # noqa: BLE001
+                    behave = None
+                    run.reason = f"behave_error: {e}"
+                if behave is None:
+                    # Oracle-Crash darf NICHT als Erfolg durchrutschen
+                    # (fail-closed): Run mit klarer Meldung abbrechen.
+                    run.success = False
+                    _publish_state(run, task, "gate",
+                                   extra={"unproved_list": [run.reason]})
+                    feedback = f"ORACLE-FEHLER: {run.reason}"
+                    continue
+                if not behave.passed:
+                    run.success = False
+                    run.reason = "behave_mismatch"
+                    if behave.mismatch:
+                        feedback = ("ORACLE-MISMATCH: Verhalten weicht von der "
+                                    "Musterloesung ab: " +
+                                    "; ".join(behave.mismatch[:3]) +
+                                    " Ueberarbeite die Implementierung.")
+                    else:
+                        feedback = f"ORACLE-FEHLER: {behave.error}"
+                    _publish_state(run, task, "gate",
+                                   extra={"unproved_list": [feedback]})
+                    continue
             run.success = True
             run.reason = "gate_passed"
             break

@@ -88,8 +88,8 @@ def run_gnatprove(
     gpr: str | None = None,
     files: list[str] | None = None,
     level: int = 2,
-    jobs: int = 4,
-    timeout_s: int = 600,
+    jobs: int = 16,
+    timeout_s: int = 1800,
     fresh: bool = True,
 ) -> ProveResult:
     """GNATprove ausfuehren.
