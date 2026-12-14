@@ -1474,3 +1474,111 @@ Campaigns und Runs bleiben valide, nur das Scoring-Fenster verschaerft sich.
 Familie plus den 7 familienlosen Tasks (11 Tasks statt 29). Zweck:
 Scoring-Metrik ohne doppeltes Familiengewicht. Freeze lief im Hintergrund
 (GNATprove-TaskCI pro Task einige Minuten), Log: `freeze_dedup.log`.
+
+
+## 14.12.2026 (III) — M12: Orakel-Kanal produktionsreif (Cache, Vektoren, Build-Fixes)
+
+### Ausgangslage
+
+Nach M11 (Oracle-Fail -> neuer Zyklus) war klar: Das Orakel laeuft jetzt
+potenziell mehrfach pro Run, und der einzige Task mit Treiber
+(`matrix_tls_put_u24`) hatte genau 0 nutzbare Vektoren. Analyse des M10-
+Prototyps zeigte zudem drei Build-Bugs, die den Referenz-Lauf *immer*
+scheitern liessen — der Kanal war in der Praxis also nie gelaufen.
+
+### Was neu ist
+
+**1. Referenz-Cache (`oracle_expected.txt`, M12-Kern)**
+
+Die Referenzausgabe ist deterministisch: gleiche Specs, gleiches
+`solution/`, gleicher Treiber, gleiche Vektoren, deterministisches
+Initialmuster im Treiber (`(I*7+13) mod 256`). Statt sie pro
+`check_behavior`-Aufruf neu zu bauen (gprbuild + Exec, ~1 s), wird sie
+einmalig erzeugt und als `oracle_expected.txt` im Task-Verzeichnis
+abgelegt. Format:
+
+    #fp=<sha256 ueber Treiber + Vektoren>
+    <213 Ausgabezeilen der Referenz>
+
+Beim naechsten Aufruf: Fingerprint vergleichen, bei Match die gecachten
+Zeilen direkt als `out_ref` verwenden (`res.cached=True`). Aenderungen an
+Treiber ODER Vektoren invalidieren den Cache automatisch (fingerprint
+aendert sich). Messung: kalt 1.8 s -> warm 0.9 s pro Orakel-Aufruf; der
+Ersparnisanteil waechst mit jeder Cortex-Cycle, weil M11 die Referenz
+sonst pro Zyklus neu baut. Die Cache-Datei liegt bewusst neben dem Task
+und geht NICHT in `compute_task_hash` ein (keine Freeze-Drift, gleiche
+Logik wie `family.json` in M9).
+
+**2. Vektor-Generator (`bench/verify/gen_vectors.py`)**
+
+Zwei Kanaele, deterministisch:
+
+- **Boundary-Vektoren** (handkuratiert, pro Taskfamilie in
+  `BOUNDARY_VECTORS`): Buffer-Raender (Pos 62/63/64/65 bei Groesse 64),
+  `ok=0`-Failure-Faelle, Wertextreme (`000000`, `ffffff`, `800000`,
+  `7fffff` — Signedness-Falle MSB), Minimalwerte. Bleiben immer VORN in
+  der Datei.
+- **Seeded Zufallsvektoren**: `random.Random(seed aus Task-ID)`, default
+  200 Stueck, inkl. Out-of-Range-Positionen. Seed deterministisch ->
+  gleiche Vektoren bei jedem Lauf (Reproduzierbarkeit, kein "Orakel hat
+  heute anders entschieden").
+
+Nutzung: `.venv/bin/python -m bench.verify.gen_vectors <task_id>`
+(`--dry-run` zum Ansehen, `--n` fuer Anzahl). Bestehende handkuratierte
+Zeilen bleiben erhalten, Zufallszeilen werden dedupliziert angehaengt.
+Aktuell: `matrix_tls_put_u24` mit 213 Vektoren (11 boundary + 202
+random, nach Dedup).
+
+**3. Build-Fixes in `behavior.py` (der Grund, warum das Orakel nie lief)**
+
+Drei Bugs im M10-Prototyp, alle am echten Build isoliert:
+
+1. `DRIVER_GPR_TEMPLATE` hatte **keine `for Main use`**-Direktive.
+   gprbuild kompilierte alle Units, linkte aber nie -> es gab schlicht
+   kein Binary (`out/oracle_driver` fehlt, rc=0). Fix: `for Main use
+   ("oracle_driver.adb")`.
+2. **`.ada` ist keine GNAT-Quell-Extension** (Namensschema: `.ads`/
+   `.adb`). Die Treiber-Datei hiess `oracle_driver.ada` -> gprbuild:
+   "oracle_driver.ada is not a source of project". Fix: Im Build-
+   Workspace wird der Treiber als `oracle_driver.adb` geschrieben; im
+   Task-Verzeichnis bleibt der Name `oracle_driver.ada` (Erkennungsdatei
+   fuer `_has_oracle`).
+3. **`-gnatwa -gnatwe` stuften harmlose Warnungen in Fehler hoch**: Die
+   Solution-Specs (`spark-network-tls-types.ads`) produzieren
+   Unused-Use-Clause-Warnungen; mit warnings-as-errors brach der Build
+   an genau dieser Datei. Fix: minimale Switches (`-gnat2022 -O2
+   -gnatw.X -Wno-inline`). Begruendung: Der Treiber ist Infrastruktur,
+   kein verifizierter Code — die strenge Warnpolitik zielt auf den
+   Agenten-Workspace, nicht auf unseren eigenen.
+
+Zusaetzlich: fester gpr-Name `oracledriver.gpr` (gprbuild verlangt
+case-insensitiv Basename == Projektname; Ref-/Cand-Laeufe laufen in
+getrennten Temp-Dirs und kollidieren nicht). Vektor-Erkennung: `.txt`
+(Zeilenformat) primaer, `.json` als Legacy-Alias.
+
+### Verifikation
+
+- E2E kalt/warm: `cached=False -> True`, beide `passed=True`, 213 Zeilen
+  Cache, Fingerabdruck im Header.
+- Negative Kontrolle: Cursor-Advance in `Put_U24` (+3 -> +4) erzeugt
+  **133 von 213** Mismatch-Zeilen (`pos`-Versatz sichtbar in Zeile 2:
+  oracle `pos=65` vs. kand `pos=66`). Der Kanal erkennt echte
+  Verhaltensabweichungen zuverlaessig.
+- Fingerprint-Invalidierung getestet: Vektor anhaengen -> Cache wird
+  verworfen, Referenz neugebaut, Vektoren restauriert.
+- Sabotage mit reinem Whitespace-Kommentar: 0 Mismatches — korrekt, denn
+  der Code ist semantisch identisch (Orakel misst Verhalten, nicht Text).
+
+### Offen / Naechste Schritte
+
+- Weitere Tasks mit Orakel ausstatten: Treiber pro Taskfamilie ist ein
+  Nachmittag pro Familie (stdin-Protokoll an Treiber-Format anlehnen,
+  `BOUNDARY_VECTORS` ergaenzen, Vektoren generieren). Kandidaten: die
+  Wire-Familien (`ikev2_*`, `matrix_tls_*`, `json_*`), weil dort
+  Grenzfaelle naheliegend sind.
+- `oracle_gen.ada`-Konzept (Task-seitiger Generator) bleibt verworfen
+  zugunsten des Python-Generators: einfacher wartbar, deterministisch
+  per Seed, kein zusaetzlicher Ada-Build.
+- Langfristig: `cached`-Flag in die DB (cycles.oracle) uebernehmen, um im
+  Dashboard sichtbar zu machen, ob ein Orakel-Ergebnis aus dem Cache
+  stammt (Rein-Optimierung, kein Korrektheitsgewicht).
