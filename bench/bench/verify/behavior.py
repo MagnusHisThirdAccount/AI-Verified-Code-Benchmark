@@ -92,8 +92,41 @@ class BehaviorResult:
         return self.ran and self.compile_ok and not self.mismatch
 
 
+def resolve_driver(task_dir: Path) -> Path | None:
+    """M13: Treiber-Quelle finden — task-lokal zuerst, dann Familien-Registry.
+
+    Familien-Treiber liegen in bench/verify/oracle_drivers/<prefix>.ada, wobei
+    <prefix> der family_id bis zum '-fam'-Suffix entspricht (z.B.
+    ikev2_wire_skip-fam -> ikev2_wire.ada). Das deckt alle gleichartigen
+    Wire-Tasks mit EINEM Treiber ab.
+    """
+    local = task_dir / "oracle_driver.ada"
+    if local.exists():
+        return local
+    fam_file = task_dir / "family.json"
+    if fam_file.exists():
+        try:
+            fid = json.loads(fam_file.read_text()).get("family_id", "")
+            stem = fid.removesuffix("-fam")
+            # Exakter Treffer, sonst laengster Prefix-Match (family_id heisst
+            # oft nach dem Repraesentanten, z.B. ikev2_wire_skip-fam, waehrend
+            # der Treiber die ganze Familie ikev2_wire.ada bedient).
+            drv_dir = Path(__file__).parent / "oracle_drivers"
+            cand = drv_dir / f"{stem}.ada"
+            if cand.exists():
+                return cand
+            matches = sorted(drv_dir.glob("*.ada"),
+                             key=lambda f: len(f.stem), reverse=True)
+            for m in matches:
+                if stem.startswith(m.stem):
+                    return m
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
 def _has_oracle(task_dir: Path) -> bool:
-    return (task_dir / "oracle_driver.ada").exists()
+    return resolve_driver(task_dir) is not None
 
 
 GNATPROVE_HOME = Path.home() / "tools" / "gnatprove-install" / \
@@ -170,7 +203,8 @@ def check_behavior(task_dir: Path, candidate_ws: Path) -> BehaviorResult:
     res = BehaviorResult(task_id=task_id, ran=False, compile_ok=False, vectors=0)
     if not _has_oracle(task_dir):
         return res  # Task ohne Oracle -> behave-Kanal inaktiv, kein Fehler
-    driver_src = (task_dir / "oracle_driver.ada").read_text(encoding="utf-8")
+    drv_path = resolve_driver(task_dir)
+    driver_src = drv_path.read_text(encoding="utf-8")
     # M12: Vektor-Datei — .txt (Zeilenformat, 1:1 als stdin) primaer,
     # .json als Legacy-Alias (Inhalt wird genauso durchgereicht).
     vec_file = task_dir / "oracle_vectors.txt"
@@ -185,7 +219,8 @@ def check_behavior(task_dir: Path, candidate_ws: Path) -> BehaviorResult:
         res.vectors = len([l for l in vectors_txt.splitlines() if l.strip()])
     except Exception:  # noqa: BLE001
         res.vectors = 0
-    res.fingerprint = _oracle_fingerprint(driver_src, vectors_txt)
+    res.fingerprint = _oracle_fingerprint(
+        drv_path.name + "|" + driver_src, vectors_txt)
     res.ran = True
 
     # 1) Oracle: Referenz-Ausgabe — M12 mit Cache (oracle_expected.txt)

@@ -1639,3 +1639,58 @@ als messfaehig auditiert.
   blockierend).
 - Spaeter: Probe automatisch im TaskCI ausfuehren, wenn ein Orakel
   erstmalig freigeschaltet wird.
+
+
+## 15.12.2026 (II) — M13-Fortsetzung: IKEv2-Familien-Orakel (10 Tasks, 1 Treiber)
+
+### Familien-Treiber-Registry (`behavior.resolve_driver`)
+
+Neu: Treiber muessen nicht mehr task-lokal liegen. Aufloesung in dieser
+Reihenfolge: (1) `task_dir/oracle_driver.ada` (M12-Weg, bleibt优先),
+(2) `bench/verify/oracle_drivers/<stem>.ada`, wobei <stem> exakt die
+family_id ohne "-fam" ist, sonst (3) der laengste Prefix-Match — noetig,
+weil die family_id nach dem Repraesentanten heisst
+(`ikev2_wire_skip-fam`) und der Treiber die GANZE Familie bedient
+(`ikev2_wire.ada`). Der Cache-Fingerprint hash't jetzt
+`drvname|driver_src` mit, damit Treiber-Wechsel den Cache invalidieren.
+
+### IKEv2-Treiber (`oracle_drivers/ikev2_wire.ada`)
+
+Ein Treiber fuer alle 10 ikev2_wire_*-Tasks. Zeilenformat:
+`<fn> <pos> <arg>` mit fn = get_u8/get_u16/get_u32/get_span/skip/put_u8/
+put_u16/put_u32/put_bytes (+ poke_* implementiert). Buffer-Size 64,
+deterministisches Initialmuster `(I*7+13) mod 256` (M12-konsistent).
+Nach der Zielfunktion folgt eine Epilog-Sonde (1x Get_U8), deren Wert,
+Cursor-Advance und Ok-Flag mit in der Ausgabezeile landen — dadurch
+sind Cursor-Effekte der Zielfunktion sichtbar, auch bei Funktionen ohne
+Rueckgabewert (skip/put_*). Die Task-Vektordatei enthaelt NUR Zeilen der
+Zielfunktion des Tasks (Comparisons bleiben strikt Funktion-gegen-Funktion).
+
+### Vektoren (gen_vectors erweitert)
+
+`IKEV2_BOUNDARY` mit handkuratierten Randfaellen pro Funktion (Positions-
+Raender 62/63/64/65, Len-Extreme bei span/skip/bytes, Wertextreme inkl.
+`deadbeef`/`0x00000001`), dazu 200 seeded Zufallsvektoren pro Task
+(deterministisch per Task-ID, Format folgt der Funktion). Generiert und
+committed: 10 Dateien mit 189-206 Zeilen je Task.
+
+### Verifikation
+
+- Smoke: alle 10 ikev2-Tasks je ein Orakel-Lauf — ALLE passed=True,
+  Referenz-Builds gecacht (189-206 Vektoren je Task).
+- Warm: `cached=True`, 1.0 s pro Lauf.
+- Negative Kontrolle get_u16 (Advance +2->+3 manuell): 191/206 Mismatches.
+- Mutationsprobe `ikev2_wire_get_u16`: 3/3 killed (advance 191, endian 191,
+  guard 206-vs-4). `ikev2_wire_put_u16`: 2/2 killed (advance 191, endian 30).
+- Lehrreich: Die erste Endian-Regel fuer put_u16 griff nicht ("and 16#FF#"
+  steht in der Solution nicht am High-Byte) — der Leere-Mutation-Schutz aus
+  M13 hat genau das sichtbar gemacht statt still zu bestehen. Regel an
+  echten Solution-Text angepasst, zweiter Lauf 2/2 killed.
+
+### Stand Orakel-Ausstattung
+
+Mit matrix_tls_put_u24 (M12) und der ikev2-Familie sind jetzt 11 von 30
+Tasks orakel-bereit (alle mit gecachten Referenzen). Naechste Familie:
+matrix_tls-get-Seite (7 weitere, Treiber fast identisch zur matrix-put-Datei)
+und json_escape. Mutations-Registry hat Regeln fuer 3 Tasks; weitere folgen
+mit den Familien.

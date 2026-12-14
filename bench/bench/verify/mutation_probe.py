@@ -49,6 +49,51 @@ TASKS_DIR = Path(__file__).resolve().parents[2] / "tasks"
 
 # matrix_tls put-Familie: Put_U24 als Validierungstraeger (hat Orakel seit M12)
 MUTATION_RULES: dict[str, list[dict]] = {
+    # M13: IKEv2-Wire-Familie — dieselben Fehlerklassen, andere Anchors.
+    # Der Familien-Treiber bedient alle 10 Tasks; Probe zuerst an den
+    # U16-Vertretern (get + put decken Lesen/Schreiben ab).
+    "ikev2_wire_get_u16": [
+        {
+            "name": "advance_off_by_one",
+            "anchor": ("procedure Get_U16 ", "end Get_U16;"),
+            "pattern": r"C\.Pos := C\.Pos \+ 2;",
+            "replacement": "C.Pos := C.Pos + 3;",
+            "rationale": "Cursor-Advance falsch: naechster Lesezugriff springt "
+                         "1 Byte zu weit (typischer LLM-Fehler)",
+        },
+        {
+            "name": "byte_order_swapped",
+            "anchor": ("procedure Get_U16 ", "end Get_U16;"),
+            "pattern": r"V := Shift_Left \(U16 \(Buf \(P\)\), 8\) or U16 \(Buf \(P \+ 1\)\);",
+            "replacement": "V := Shift_Left (U16 (Buf (P + 1)), 8) or U16 (Buf (P));",
+            "rationale": "Endianness-Fehler: little-endian statt big-endian "
+                         "(RFC 7296 verlangt network order)",
+        },
+        {
+            "name": "guard_widened",
+            "anchor": ("procedure Get_U16 ", "end Get_U16;"),
+            "pattern": r"Remaining \(Buf, C\) >= 2",
+            "replacement": "Remaining (Buf, C) >= 1",
+            "rationale": "Grenzcheck umgangen: liest 1 Byte hinter dem Ende "
+                         "(AO RTE/Bounds-Faelle muessen das finden)",
+        },
+    ],
+    "ikev2_wire_put_u16": [
+        {
+            "name": "advance_off_by_one",
+            "anchor": ("procedure Put_U16 ", "end Put_U16;"),
+            "pattern": r"C\.Pos := C\.Pos \+ 2;",
+            "replacement": "C.Pos := C.Pos + 3;",
+            "rationale": "Cursor-Advance falsch beim Schreiben",
+        },
+        {
+            "name": "byte_order_swapped",
+            "anchor": ("procedure Put_U16 ", "end Put_U16;"),
+            "pattern": r"Buf \(P\)     := Octet \(Shift_Right \(V, 8\)\);",
+            "replacement": "Buf (P)     := Octet (V and 16#FF#);",
+            "rationale": "Endianness-Fehler beim Schreiben (low byte first)",
+        },
+    ],
     "matrix_tls_put_u24": [
         {
             "name": "advance_off_by_one",

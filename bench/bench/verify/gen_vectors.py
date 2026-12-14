@@ -48,6 +48,56 @@ BOUNDARY_VECTORS: dict[str, list[str]] = {
     ],
 }
 
+# M13: IKEv2-Wire-Familie — Treiberformat "<fn> <pos> <arg>". Pro Task
+# wird nur der Zeilensatz der ZIELFUNKTION erzeugt (gen_vectors._fn_lines).
+IKEV2_BOUNDARY: dict[str, list[tuple[str, str]]] = {
+    #  fn        Liste von (pos, arg)-Paaren. arg ist fn-abhaengig hex/dezimal.
+    "ikev2_wire_get_u8": [
+        ("1", "0"), ("10", "1"), ("63", "7f"), ("64", "ff"), ("65", "01"),
+    ],
+    "ikev2_wire_get_u16": [
+        ("1", "0001"), ("10", "10d4"), ("62", "abcd"), ("63", "abcd"),
+        ("64", "abcd"), ("65", "abcd"),
+    ],
+    "ikev2_wire_get_u32": [
+        ("1", "00000001"), ("10", "10d4adde"), ("60", "deadbeef"),
+        ("61", "deadbeef"), ("62", "deadbeef"), ("64", "deadbeef"),
+    ],
+    "ikev2_wire_get_bytes": [
+        ("1", "3"), ("10", "8"), ("55", "10"), ("63", "1"), ("64", "4"),
+    ],
+    "ikev2_wire_get_span": [
+        ("1", "3"), ("10", "16"), ("63", "1"), ("64", "4"), ("20", "0"),
+    ],
+    "ikev2_wire_skip": [
+        ("1", "0"), ("1", "3"), ("10", "32"), ("63", "1"), ("64", "4"),
+    ],
+    "ikev2_wire_put_u8": [
+        ("1", "00"), ("10", "5a"), ("63", "7f"), ("64", "ff"), ("65", "01"),
+    ],
+    "ikev2_wire_put_u16": [
+        ("1", "0001"), ("10", "10d4"), ("62", "abcd"), ("63", "abcd"),
+        ("64", "abcd"),
+    ],
+    "ikev2_wire_put_u32": [
+        ("1", "00000001"), ("10", "10d4adde"), ("60", "deadbeef"),
+        ("61", "deadbeef"), ("64", "deadbeef"),
+    ],
+    "ikev2_wire_put_bytes": [
+        ("1", "0001020304050607"), ("10", "aabbccddeeff"), ("56", "0102030405060708"),
+        ("61", "aabbcc"), ("63", "aabb"), ("64", "aa"),
+    ],
+}
+
+
+def _ikev2_line(fn: str, pos: str, arg: str) -> str:
+    """M13: eine Treiberzeile im ikev2-Format "<fn> <pos> <arg>"."""
+    return f"{fn} {pos} {arg}"
+
+
+def _fn_lines(task_id: str, fn: str, pairs: list[tuple[str, str]]) -> list[str]:
+    return [_ikev2_line(fn, pos, arg) for pos, arg in pairs]
+
 
 def _seed_for(task_id: str) -> int:
     """Deterministischer Seed aus der Task-ID (Stabilitaet ueber Laeufe)."""
@@ -64,12 +114,37 @@ def _family_of(task_id: str) -> str | None:
 
 def generate_random_vectors(task_id: str, n: int = 200,
                             max_pos: int = 64) -> list[str]:
-    """n seeded Zufallsvektoren im Wire-Format '<pos> <ok> <value-hex>'."""
+    """n seeded Zufallsvektoren im treiber-spezifischen Format.
+
+    matrix_tls: "<pos> <ok> <value-hex>" (M12-Protokoll)
+    ikev2_wire_*: "<fn> <pos> <arg>" (M13-Familientreiber)
+    """
     rng = random.Random(_seed_for(task_id))
     out = []
+    if task_id.startswith("ikev2_wire_"):
+        # fn aus task_id ableiten (get_u16 etc.)
+        fn = task_id.removeprefix("ikev2_wire_")
+        for _ in range(n):
+            pos = rng.randint(1, max_pos + 4)
+            if fn in ("get_span", "skip"):
+                arg = str(rng.randint(0, max_pos + 4))
+            elif fn == "get_bytes":
+                arg = str(rng.randint(1, 16))
+            elif fn == "put_bytes":
+                nbytes = rng.randint(1, 8)
+                arg = "".join(f"{rng.getrandbits(8):02x}" for _ in range(nbytes))
+            elif fn == "put_u8" or fn == "get_u8":
+                arg = f"{rng.getrandbits(8):02x}"
+            elif fn == "put_u16" or fn == "get_u16":
+                arg = f"{rng.getrandbits(16):04x}"
+            else:
+                arg = f"{rng.getrandbits(32):08x}"
+            out.append(f"{fn} {pos} {arg}")
+        return out
+    # M12-Format (matrix_tls)
     for _ in range(n):
-        pos = rng.randint(1, max_pos + 4)      # auch out-of-range Positionen
-        ok = rng.choice([0, 1, 1, 1])          # 75% Success-Cases
+        pos = rng.randint(1, max_pos + 4)
+        ok = rng.choice([0, 1, 1, 1])
         val = rng.getrandbits(24)
         out.append(f"{pos} {ok} {val:06x}")
     return out
@@ -77,8 +152,12 @@ def generate_random_vectors(task_id: str, n: int = 200,
 
 def generate_vectors(task_id: str, n_random: int = 200) -> list[str]:
     """Gesamtes Vektorset: Grenzfaelle (falls Familie bekannt) + Zufall."""
-    fam = _family_of(task_id)
-    boundary = list(BOUNDARY_VECTORS.get(fam, []))
+    if task_id in IKEV2_BOUNDARY:
+        fn = task_id.removeprefix("ikev2_wire_")
+        boundary = _fn_lines(task_id, fn, IKEV2_BOUNDARY[task_id])
+    else:
+        fam = _family_of(task_id)
+        boundary = list(BOUNDARY_VECTORS.get(fam, []))
     randoms = generate_random_vectors(task_id, n_random)
     seen = set()
     out = []
