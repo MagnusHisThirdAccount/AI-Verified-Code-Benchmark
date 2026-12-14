@@ -540,24 +540,44 @@ async function renderTaskPanel() {
       }
       syncCheckboxes();
     };
+    // M9-Sortierung innerhalb der Suite: Repräsentanten + familienlose zuerst,
+    // Duplikate darunter, alphabetisch vorsortiert
+    const bucketOf = (t) => {
+      const f = FAMILY_INFO[t.task_id];
+      return f ? (f.representative ? 0 : 2) : 1;
+    };
+    const sortedTasks = [...suite.tasks].sort((a, b) =>
+      bucketOf(a) - bucketOf(b) || a.task_id.localeCompare(b.task_id));
+    const hasCore = sortedTasks.some(t => bucketOf(t) < 2);
+    const hasDups = sortedTasks.some(t => bucketOf(t) === 2);
+    let prevBucket = -1;
+
     suiteDiv.appendChild(head);
-    for (const t of suite.tasks) {
+
+    for (const t of sortedTasks) {
+      const bucket = bucketOf(t);
+      if (bucket === 2 && prevBucket < 2 && hasCore && hasDups) {
+        const sep = document.createElement("div");
+        sep.style.cssText = "border-top:1px dashed var(--line);margin:6px 0 2px;" +
+          "padding:2px 6px;color:var(--dim);font-size:10px;";
+        sep.textContent = "fast identische Duplikate (M9) — zählen im Scoring doppelt";
+        suiteDiv.appendChild(sep);
+      }
+      prevBucket = bucket;
       const executable = EXECUTABLE_TASKS.has(t.task_id);
       const row = document.createElement("label");
-      row.style.cssText = "display:flex;align-items:center;gap:8px;padding:3px 6px 3px 24px;" +
-        "font-size:12px;border-radius:6px;cursor:pointer;" + (executable ? "" : "opacity:.5;");
-      row.title = executable ? "ausführbar — ankreuzbar"
-                             : "nicht ausführbar (kein Harness registriert)";
       const fam = FAMILY_INFO[t.task_id];
-      let famBadge = "";
-      if (fam) {
-        famBadge = fam.representative
-          ? ' <span style="color:var(--accent);font-size:10px;" title="Familien-Repräsentant (M9-Dedup)">★ ' + fam.family_id.replace("-fam","") + '</span>'
-          : ' <span style="color:var(--dim);font-size:10px;" title="Duplikat: Familie ' + fam.family_id + ' — Repräsentant läuft in upstream_dedup_v1">◆ dup</span>';
-      }
+      const isDup = fam && !fam.representative;
+      row.style.cssText = "display:flex;align-items:center;gap:8px;padding:3px 6px 3px " +
+        (isDup ? "32px;" : "24px;") +
+        "font-size:12px;border-radius:6px;cursor:pointer;" +
+        ((executable && !isDup) ? "" : "opacity:.55;");
+      row.title = isDup
+        ? "Duplikat: Familie " + fam.family_id + " — Repräsentant läuft in upstream_dedup_v1"
+        : (executable ? "ausführbar — ankreuzbar" : "nicht ausführbar (kein Harness registriert)");
       row.innerHTML = `<input type="checkbox" class="task-ck" data-task="${t.task_id}"
           ${selectedTasks.has(t.task_id) ? "checked" : ""} ${executable ? "" : "disabled"}>
-        <span class="mono">${t.task_id}</span>${famBadge}
+        <span class="mono">${t.task_id}</span>
         <span style="margin-left:auto;color:var(${executable ? "--ok" : "--dim"});font-size:11px;">
           ${executable ? "▶ ausführbar" : "(nur Anzeige)"}</span>`;
       row.querySelector(".task-ck").onchange = (ev) => {
