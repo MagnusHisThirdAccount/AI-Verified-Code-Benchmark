@@ -204,7 +204,7 @@ def _write_failed_result(task_id: str, model: str, exc: Exception) -> None:
 
     from bench import RESULTS_DIR
 
-    stamp = datetime.now(timezone).strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     rid = f"{stamp}_{task_id}_{model.split('/')[-1]}"
     payload = {
         "run_id": rid,
@@ -231,7 +231,7 @@ def _write_failed_result(task_id: str, model: str, exc: Exception) -> None:
                 self.cycles = []
 
         mr = _MinimalRun(rid, task_id, model, f"queue_error: {exc}",
-                         datetime.now(timezone).isoformat())
+                         datetime.now(timezone.utc).isoformat())
         db.start_run(mr)
         db.finish_run(mr)
     except Exception:
@@ -336,10 +336,14 @@ def campaigns() -> list[dict]:
     """Alle Campaigns; mit current_hash = aktueller Stand aus der Registry,
     damit das Frontend Drift anzeigen kann (frozen != current)."""
     from bench import db
+    from bench.tasks.registry import compute_task_hash, TASKS_DIR
     camps = db.campaign_overview()
     for c in camps:
         for t in c["tasks"]:
-            cur = _TASK_HASHES.get(t["task_id"])
+            try:  # Live-Hash (Ghost-Drift vermeiden, s. _validate_campaign)
+                cur = compute_task_hash(TASKS_DIR / t["task_id"])
+            except Exception:
+                cur = _TASK_HASHES.get(t["task_id"])
             t["current_hash"] = cur if cur is not None else None
             t["drift"] = bool(cur) and cur != t["task_hash"]
         c["drift_tasks"] = sum(1 for t in c["tasks"] if t["drift"])
@@ -364,7 +368,14 @@ def _validate_campaign(body: dict, task_ids: list[str]) -> dict:
             f"Task(s) {missing} sind nicht in Campaign '{cid}' eingefroren")
     drift = []
     for t in task_ids:
-        cur = _TASK_HASHES.get(t)
+        # Live-Hash statt Start-Cache: sonst melden Manifest-Edits nach dem
+        # Serverstart Ghost-Drift, obwohl Python/DB frisch sind (Lektion vom
+        # 14.12., zweiter Vorfall: suites-Edit bei laufendem Server).
+        try:
+            from bench.tasks.registry import compute_task_hash, TASKS_DIR
+            cur = compute_task_hash(TASKS_DIR / t)
+        except Exception:
+            cur = _TASK_HASHES.get(t)
         if cur is not None and cur != hashes[t]:
             drift.append(t)
     if drift:
