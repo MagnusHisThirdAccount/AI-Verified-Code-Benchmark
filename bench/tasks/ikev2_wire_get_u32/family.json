@@ -1,4 +1,4 @@
 {
   "family_id": "ikev2_wire_skip-fam",
-  "family_representative": false
+  "family_representative": true
 }
