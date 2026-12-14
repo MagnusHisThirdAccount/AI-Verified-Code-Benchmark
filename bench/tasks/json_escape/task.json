@@ -1,0 +1,24 @@
+{
+  "task_id": "json_escape",
+  "subject": "json",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/json",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-json-escape.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "json_escape.gpr",
+  "expected_stub_vcs": [
+    "spark-json-escape.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Escape aus json/src/spark-json-escape.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth.",
+  "family_id": "json_escape-fam",
+  "family_representative": true
+}

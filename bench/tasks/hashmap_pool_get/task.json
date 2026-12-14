@@ -25,5 +25,7 @@
   ],
   "description": "Get: Liest das Element einer benutzten Zelle; Post bindet an Maps.Get (Model (Pool).Used, Index).",
   "max_cycles": 10,
-  "prove_level": 3
+  "prove_level": 3,
+  "family_id": "hashmap_pool_get-fam",
+  "family_representative": true
 }

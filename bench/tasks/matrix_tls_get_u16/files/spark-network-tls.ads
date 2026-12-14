@@ -1,0 +1,18 @@
+--  SPARK.Network.TLS — a formally-verified TLS 1.3 (RFC 8446) implementation.
+--
+--  The whole protocol — record layer, handshake, key schedule, state machine —
+--  lives in this hierarchy as proven SPARK (SPARK_Mode => On).  The only code
+--  outside the SPARK fragment is the IO shell tools/tls_run.adb (sockets, file
+--  IO, entropy plumbing), which calls exclusively into this library.
+--
+--  Scope (TLS 1.3 only):
+--    * cipher suite   TLS_AES_128_GCM_SHA256                 (RFC 8446 §B.4)
+--    * key exchange   x25519, and the X25519MLKEM768 hybrid  (RFC 8446 §4.2.7,
+--                     draft-kwiatkowski-tls-ecdhe-mlkem)
+--    * authentication mutual, Ed25519 certificates           (RFC 8446 §4.4.3,
+--                     RFC 8422)
+--
+--  Deliberately NOT implemented, as a security decision (see the child units):
+--    * 0-RTT / early_data  (RFC 8446 §2.3, §4.2.10) — avoids 0-RTT replay
+--    * PSK / session resumption (RFC 8446 §2.2, §4.2.11)
+package SPARK.Network.TLS with SPARK_Mode => On is end SPARK.Network.TLS;

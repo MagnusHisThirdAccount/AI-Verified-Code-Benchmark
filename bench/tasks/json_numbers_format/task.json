@@ -1,0 +1,22 @@
+{
+  "task_id": "json_numbers_format",
+  "subject": "json",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/json",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-json-numbers.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "json_numbers_format.gpr",
+  "expected_stub_vcs": [
+    "spark-json-numbers.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Format aus json/src/spark-json-numbers.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

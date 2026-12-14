@@ -1,0 +1,22 @@
+{
+  "task_id": "json_lexer_next",
+  "subject": "json",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/json",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-json-lexer.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "json_lexer_next.gpr",
+  "expected_stub_vcs": [
+    "spark-json-lexer.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Next aus json/src/spark-json-lexer.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

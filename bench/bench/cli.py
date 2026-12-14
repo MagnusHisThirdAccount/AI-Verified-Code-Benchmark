@@ -35,6 +35,33 @@ def _cmd_list_tasks(args) -> int:
     return 0
 
 
+def _cmd_task_similarity(args) -> int:
+    from bench.tasks.similarity import (
+        MERGE_THRESHOLD, analyze, print_report, merge_manifest_suggestion,
+    )
+    threshold = args.threshold if args.threshold is not None else MERGE_THRESHOLD
+    rep = analyze(threshold=threshold)
+    if args.json:
+        payload = {
+            "threshold": threshold,
+            "pair_scores": rep.pair_scores,
+            "families": rep.families,
+        }
+        if args.suggest_merge:
+            payload["merge_suggestions"] = merge_manifest_suggestion(rep, threshold)
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+    print_report(rep, threshold=threshold, top_n=args.top)
+    if args.suggest_merge:
+        sugg = merge_manifest_suggestion(rep, threshold)
+        if sugg:
+            print("\nfamily_id-Vorschlaege (nur Markierung, keine Loeschung):")
+            for s in sugg:
+                tag = " <- Repraesentant" if s["family_representative"] else ""
+                print(f"  {s['task_id']:26s} family_id={s['family_id']}{tag}")
+    return 0
+
+
 def _cmd_freeze(args) -> int:
     """Campaign anlegen: nur TaskCI-approved Tasks sind freezefaehig."""
     import subprocess
@@ -131,6 +158,47 @@ def _cmd_scan(args) -> int:
     return 0
 
 
+def _cmd_slice_task(args) -> int:
+    from bench.tasks.slice_task import slice_task, SliceResult
+    kw = {}
+    if args.spec_file:
+        kw["spec_file"] = args.spec_file
+    if args.prove_level is not None:
+        kw["prove_level"] = args.prove_level
+    try:
+        res = slice_task(
+            project=args.project,
+            subprogram=args.subprogram,
+            task_id=args.task_id,
+            suite=args.suite,
+            max_cycles=args.max_cycles,
+            run_ci=not args.no_ci,
+            force=args.force,
+            **kw,
+        )
+    except (FileExistsError, FileNotFoundError, ValueError) as exc:
+        print(f"FEHLER: {exc}")
+        return 1
+    print(f"Task geschnitten: {res.task_dir}")
+    print(f"  Closure ({len(res.closure)}): {' '.join(res.closure)}")
+    print(f"  Gestubbt: {res.stubbed_subprogram} in {res.stubbed_file}")
+    if res.ci_report:
+        det = res.ci_report.get("details", {})
+        green = det.get("green", {})
+        amber = det.get("amber", {})
+        print(f"  TaskCI: {res.ci_report['status']}")
+        if green:
+            print(f"    GRUEN : proved={green.get('proved')} "
+                  f"unproved={green.get('unproved')}")
+        if amber:
+            print(f"    AMBER : unproved={amber.get('unproved')} "
+                  f"no_checks={amber.get('no_checks')}")
+        for p in res.ci_report.get("problems", []):
+            print(f"    PROBLEM: {p}")
+    return 0 if res.ci_report.get("status", "no-ci") in ("approved", "no-ci") \
+        else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bench", description="Bench-CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -168,6 +236,38 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--report", default=None,
                         help="Markdown-Report in diese Datei schreiben")
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_sim = sub.add_parser(
+        "task-similarity",
+        help="pairwise Task-Aehnlichkeit + Familien-Vorschlag (M9)")
+    p_sim.add_argument("--threshold", type=float, default=None,
+                       help="Merge-Schwellwert total (Default 0.7)")
+    p_sim.add_argument("--top", type=int, default=25,
+                       help="Anzahl gezeigter Top-Paare")
+    p_sim.add_argument("--json", action="store_true",
+                       help="Report als JSON statt Text")
+    p_sim.add_argument("--suggest-merge", action="store_true",
+                       help="family_id-Manifest-Vorschlaege ausgeben")
+    p_sim.set_defaults(func=_cmd_task_similarity)
+
+    p_slice = sub.add_parser(
+        "slice-task",
+        help="Upstream-Kandidat halbautomatisch zum Task schneiden (M8)")
+    p_slice.add_argument("--project", required=True,
+                         help="Upstream-Projektname (z.B. ikev2, json)")
+    p_slice.add_argument("--subprogram", required=True,
+                         help="zu stubbendes Subprogramm (z.B. Get_U16)")
+    p_slice.add_argument("--task-id", required=True)
+    p_slice.add_argument("--spec-file", default=None,
+                         help="Spec-Datei relativ zu <project>/src (Default: auto)")
+    p_slice.add_argument("--suite", default="upstream_v3")
+    p_slice.add_argument("--max-cycles", type=int, default=10)
+    p_slice.add_argument("--prove-level", type=int, default=None)
+    p_slice.add_argument("--no-ci", action="store_true",
+                          help="TaskCI/Kalibrierung ueberspringen (Dry-Run)")
+    p_slice.add_argument("--force", action="store_true",
+                          help="existierendes Task-Verzeichnis ueberschreiben")
+    p_slice.set_defaults(func=_cmd_slice_task)
 
     args = parser.parse_args(argv)
     return args.func(args)

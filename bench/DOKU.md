@@ -1161,3 +1161,316 @@ Schwierigkeitsgrad.
 
 - `bench/agent/loop.py`: build_messages datengetrieben (Bug 1)
 - `dashboard.html`: pollState-Guard run_id+phase (Bug 2)
+
+## Fernzugriff via Cloudflare Quick Tunnel (11.12.2026)
+
+**Ziel:** Dashboard temporär von außen (Internet) erreichbar machen, ohne
+Portfreigaben am Router. Dauerlösung wäre SSH-Tunnel oder Named Tunnel.
+
+**Setup:**
+- `cloudflared` 2026.12.0 nach `~/tools/bin/cloudflared` (offizielles Binary
+  von GitHub Releases, kein Paketmanager nötig).
+- Quick Tunnel = kein Account/Token, dafür **zufällige URL bei jedem Start**
+  und keine Authentifizierung — nur für kurze Sessions geeignet.
+
+**Start (Headless, überlebt Terminal-Sitzung):**
+```bash
+cd ~/Desktop/Masterprojekt/bench
+setsid nohup ~/tools/bin/cloudflared tunnel \
+  --url http://127.0.0.1:8420 --protocol http2 \
+  < /dev/null > cloudflared.log 2>&1 &
+```
+URL steht nach ~10 s im Log:
+`grep -o "https://[a-z0-9-]*\.trycloudflare.com" cloudflared.log | head -1`
+Dashboard bleibt lokal auf 127.0.0.1:8420 gebunden — der Tunnel ist der
+einzige externe Zugangspunkt.
+
+**Wichtig — `--protocol http2` ist Pflicht:** QUIC (UDP 7844) wird im
+lokalen Netz blockiert; ohne den Flag scheitert die Edge-Verbindung mit
+„failed to dial to edge with quic: timeout“ und der Tunnel registriert
+nichts. http2 (TCP/TLS) geht sofort durch.
+
+**Betriebsregeln (because no auth):**
+- Kein Run mehr offen lassen, wenn niemand zusieht (Stopp-Knopf bzw.
+  `POST /api/run/stop` ist nicht auth-geschützt).
+- Stopp: `pkill -f "cloudflared tunnel"`; danach ist die URL sofort tot,
+  neue Session = neue URL.
+
+**Offen:** Dashboard selbst hat keinerlei Auth — für dauerhaften
+Fernzugriff müsste eine Auth-Schicht (z. B. Cloudflare Access beim Named
+Tunnel) davor.
+
+## Basic-Auth vor dem Dashboard (11.12.2026)
+
+**Anlass:** Im dashboard.log tauchten Requests einer fremden IP
+(141.56.186.34, Hetzner-Range) auf — die public trycloudflare-URL wurde
+von einem Bot/Crawler gefunden und hat /api/* abgefragt. Bestätigt:
+Quick-Tunnel-URLs sind nicht „nur du kennst sie".
+
+**Implementierung (Middleware in bench/dashboard.py):**
+- HTTP-Basic-Auth als ASGI-Middleware, schützt **alle** Routen
+  (Dashboard-Seite + komplette API, auch run/start & Co.)
+- Zugangsdaten: `bench/secrets.sh` (liegt in .gitignore) mit
+  `DASHBOARD_USER` + `DASHBOARD_PASS_RECORD` im Format
+  `pbkdf2$<iterationen>$<salt_hex>$<hash_hex>` (PBKDF2-SHA256, 200k It.,
+  16-Byte-Salt). Klartext-Passwort wird nirgendwo gespeichert.
+- Vergleich per `hmac.compare_digest` (timing-safe), User + Passwort
+  werden geprüft; fehlende secrets.sh = Auth aus (lokal ohne Tunnel).
+- Frontend merkt sich die Credentials nach Browser-Login (Basic-Auth
+  Session), poll-Requests laufen dann automatisch mit.
+
+**Generieren neuer Zugangsdaten:**
+```bash
+python3 - << 'PY'
+import secrets, hashlib
+pw = secrets.token_urlsafe(12); print("Neues Passwort:", pw)
+salt = secrets.token_bytes(16)
+h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000)
+print(f'DASHBOARD_PASS_RECORD="pbkdf2$200000${salt.hex()}${h.hex()}"')
+PY
+# Werte in bench/secrets.sh eintragen, dann uvicorn neu starten.
+```
+
+**Aktivierter Zugang:** User `magnus` (Passwort separat an Magnus
+übermittelt, hier nicht dokumentiert).
+
+**Getestet:** Unit-Checks (_auth_ok: richtiges/falsches Passwort,
+falscher User, kein Header) grün; live lokal + über Tunnel:
+ohne Login 401, mit Login 200.
+
+**Bewertung:** Basic-Auth über HTTPS (Cloudflare-Tunnel terminiert TLS)
+ist für diesen Zweck ausreichend; Grenzen: kein Logout pro Tab,
+Brute-Force wird nicht rate-limited (Cloudflare fängt einen Großteil ab,
+Named Tunnel + Access wäre die sauberere Dauerlösung).
+
+---
+
+## 12.12.2026 (I) — IPC-Umzug: Toolchain-Replikation auf ipc18634
+
+**Ziel:** Gleiche Arbeitsbedingungen wie auf der Workstation, damit
+TaskCI/Beweise auf diesem Rechner reproduzierbar laufen.
+
+- Upstream-Klon bestätigt: `experimental-agentic-verified-software`
+  @ `abc5a47` (origin github.com/tobiasphilipp/...), identisch zum Pin
+  in allen task.json-Manifesten.
+- GNATprove **FSF 16.1.0** über Alire 2.1.1 (gleiches alr-Binary wie
+  Workstation) aus dem Index gepinnt und nach
+  `~/tools/gnatprove-install/gnatprove_16.1.0_82528bef/bin/` gelegt —
+  exakt der Pfad, den `GNATPROVE_DEFAULT` (gnatprove.py) und `env.sh`
+  erwarten. Build-Hash `82528bef` identisch mit Workstation; Prover:
+  Why3 1.8.2+git, Alt-Ergo 2.6.1, cvc5 1.3.2, Z3 4.15.4.
+- Toolchain-Kontext: GNAT native 16.1.0 + gprbuild 26.0.1 via Alire.
+- Vorhandene 16.2.0-Installation blieb unangetastet unter
+  `~/tools/gnatprove-install/bin/` (nicht für Benchmark-Runs verwenden —
+  Version-Mix bricht die Vergleichbarkeit).
+- Smoke-Test: `verify-tasks --pattern hashmap_pool_get` → APPROVED.
+
+## 12.12.2026 (II) — M8: Task-Slicer `slice-task` (halbautomatisch)
+
+**Ausgangspunkt:** Bis M7 wurde jeder Task von Hand geschnitten
+(Closure kopieren, Body stubben, expected_stub_vcs raten, TaskCI laufen
+lassen). Das skalierter nicht für eine 12er-Campaign und driftet:
+Manuelle Schnitte unterscheiden sich in GPR-Flags/gnat.adc →
+Beweiszeit-Differenzen → unfairer Vergleich zwischen Tasks.
+
+### `bench/tasks/slice_task.py` + CLI `slice-task`
+
+Pipeline pro Kandidat (Mode A: Spec = Tobias = ground truth):
+
+1. **Closure:** with-Ketten rekursiv auflösen — in Spec **und Body**
+   (Body-Deps fehlten initial → ssh-Tasks kompilierten nicht),
+   Parent-Units implizit mitliefern (`spark.ads`/`spark-json.ads` sind
+   für Children pflicht, ohne eigene with-Klausel), Cross-Projekt-Suche
+   über alle Projekt-src/ (ikev2 braucht SPARK.Crypto aus crypto-lib).
+2. **Scaffold:** solution/ = 1:1-Upstream, files/ = Kopie; GPR aus
+   Template (Pool-Task-Flags), gnat.adc (SPARK_Mode On), task.json.
+3. **Stub:** GENAU EIN Subprogramm im Ziel-Body skelettieren
+   (Prozedur: `null;`-Body; Funktion: `return T'First;` — nur skalar;
+   Nicht-skalare Rückgabtypen lehnt der Slicer bewusst ab, z.B.
+   `Channel_Decision`/`Reply_Packet`/DER-`Element` sind Records).
+   Body-Parser: Startzeile per `procedure|function <name>`, Ende per
+   `end <name>;`-Match; Kopf bis zur `is`-Zeile bleibt 1:1.
+4. **CI-Loop:** TaskCI läuft automatisch; AMBER-Ergebnis wird
+   **gemessen** und als `expected_stub_vcs` ins Manifest geschrieben
+   (nicht geraten); TaskCI danach einmal wiederholt.
+5. **Report:** extraction.md mit Prefill + TODO-Liste (Mutation,
+   broken_solution, Schwierigkeits-Bewertung — bewusst manuell).
+
+Bewusst NICHT automatisiert (Entscheidungen, keine Mechanik):
+plausible Falsch-Mutation, broken_solution/, Freeze/Doku.
+
+### Gefundene und gefixte Bugs (Lesson Material)
+
+1. **Flow-Warnings zählten als unproved VCs** (`ci.py:
+   _unexpected_vc_files`): `not m["proved"]` war bei kind="other"
+   (z.B. 'V is not initialized') wahr → AMBER schlug an Dateien fehl,
+   die gar keinen offenen VC trugen. Fix: nur `kind=="unproved"`
+   zählen. klassischer Gate-Fehler: zu strenge Prüfung schlägt an
+   irrelevanten Stellen aus.
+2. **Body-Parser:** `'is' im Parameterblock (`V : out U16) is`)
+   enthält Semikolons — naives `";" not in line` verwarf legitime
+   Köpfe. Fix: nur Klammerbalance + Zeile endet auf `is`.
+3. **-j4 statt -j16** in `run_gnatprove()` (Workstation-Erbe) — auf
+   16 Kernen 58 % idle. Fix: jobs=16, timeout 600→1800 s. (GNATprove
+   skaliert nicht linear; kleine Closures haben wenige unabhängige
+   VCs. Faktor real eher 2–3.)
+4. **Expression Functions sind als Stub-Ziele ungeeignet**:
+   `Header_End` (https.ads) ist `function ... is (...)` — die
+   beweisbare Expression steht in der Spec, Body-Skelettierung ist
+   wirkungslos → Stub war vollständig grün (AMBER-Fail). Der Scanner
+   sollte expression functions künftig überspringen.
+5. **Beweislast der Closure ist ein eigenes Selektionskriterium:**
+   Der Scanner (M6) misst nur Contract-Dichte. `pqc_to_hex` sah im
+   Ranking wie `json_lexer_next` aus, zieht aber über `audit.adb`
+   `with SPARK.Crypto.SHA2` die komplette SHA2-Lemma-Batterie in die
+   Closure → GRÜN-Lauf 10+ min. Gleiches Muster: ssh vault (`Fill`),
+   matrix transcript (`Append`). Konsequenz: GRÜN-Wallclock als
+   Hardfilter in der Selektion dokumentiert (empirisch: alles > 120 s
+   verwerfen). Scanner-Erweiterung möglich, aber die Slicer-CI-Loop
+   fängt es heute schon ab — nur eben teuer (Laufzeit statt Lookup).
+
+### Verworfene Kandidaten (dokumentiert, mit Grund)
+
+| Kandidat | Grund |
+|---|---|
+| `ssh_fill` | GRÜN-Timeout bei -j4/600 s (Vault-Ghosts `Loaded`/`Strong`); nach Timeout-Fix nicht erneut versucht — Closure zu schwer für Benchmark-Massstab |
+| `ssh_decide_channel_request` | Rückgabetyp `Channel_Decision` = Record → kein Skelett-Return |
+| `ssh_build_service_accept` | Rückgabetyp `Reply_Packet` = Record, dito |
+| `pqc_to_hex` | `audit.adb` → `SPARK.Crypto.SHA2`: Lemma-Batterie in der Closure, GRÜN > 10 min |
+| `matrix_transcript_append` | SHA2 im Body **und** GRÜN rot: 2 unproved VCs in der Referenz (1862 proved) → Upstream-Beweislast; Task wäre unsolvable-by-construction |
+| `matrix_https_header_end` | Expression Function: Stub grün, AMBER nicht erfüllbar |
+| `ssh_server` allgemein | Alle Decide_*/Build_*/Parse_* geben Records zurück; `Mac_In/Mac_Out` hängen am selben Vault-Paket |
+
+### Ergebnis: Campaign `upstream_v3` (12 Tasks, frozen 2026-12-12)
+
+| Projekt | Tasks |
+|---|---|
+| ikev2 | get_u16, get_u32, put_u16, skip |
+| json | escape, escape_unescape, lexer_next, numbers_format |
+| matrix | https_content_length, tls_get_u8, tls_get_u24, tls_put_u24 |
+
+Alle 12 TaskCI-APPROVED (GRÜN: Referenz voll beweisbar, 39–168 VCs
+proved je Task; AMBER: exakt 1 unproved VC am Post-Contract in der
+erwarteten Datei; kein Vakuum-Grün). Reserve approved, nicht in der
+Campaign: `ikev2_wire_put_u8`, `matrix_tls_get_u16`.
+
+Gesamtbestand: 20 Tasks im tasks/-Verzeichnis, **20/20 APPROVED** im
+Final-Lauf (inkl. hashmap_pool_*, hashmap_fnv64, toy_increment,
+demo_arrays_real). SSH ist nicht vertreten — alle geeigneten
+Prozedur-Kandidaten scheiterten an Record-Rückgaben oder Vault-Last
+(s.o.); crypto-lib bleibt wie besprochen außen vor (Library-Code, nicht
+Tobias' eigenständige Applikationslogik).
+Beweis-Last gilt ab jetzt als dokumentiertes Selektionskriterium.
+
+**Betriebsnotiz:** Freeze (`cli freeze`) prüft TaskCI live nach — ein
+Freeze über 12 Tasks dauert ~10 min seriell. Der M3-Ausblick
+(„persistierten TaskCI-Status nutzen statt live") wird damit relevant,
+sobald Campaigns größer werden.
+
+## 13.12.2026 — M8-Fortsetzung: Campaign `upstream_v4`
+
+**Ziel:** 12 weitere Tasks analog zu `upstream_v3` schneiden und
+einfrieren — gleiche Slicer-Pipeline, gleiche Auswahlkriterien
+(skalare Prozedur-Signaturen, leichte Closure, keine Record-Rückgaben),
+gleiche GNATprove-16.1.0-Toolchain. Kandidatenliste vorab festgelegt
+(Wire-Prozeduren aus ikev2 und matrix, json-Writer, zwei pqc-Kandidaten;
+Nachrücker hashmap `Is_Free`/`Is_Used`).
+
+### Vorgehen
+
+Wie in 12.12.2026 (II): `slice-task` pro Kandidat (Closure lösen,
+Solution 1:1, Body stubben, TaskCI-Loop mit gemessenem
+`expected_stub_vcs`, Report). Nur APPROVED zählt (GRÜN + AMBER im
+Slicer-Report); Fehlschläge → Verzeichnis löschen, weiter. Zwei
+Kandidaten parallel (je ~2–5 min); bei beiden pqc-Läufen nach >15 min
+GRÜN ohne Fortschritt abgebrochen (kill + Verzeichnis weg) —
+SHA2-/Lemma-Batterie-Muster, diesmal über die Crypto-Pakete
+(chain/composite_sig/curve25519/ecdsa/ed25519/ml_dsa …, bei `pqc_path_add`
+38 Einheiten in der Closure).
+
+### Approved (alle TaskCI-APPROVED, eingefroren)
+
+| Task | Projekt | Stub (Unit) | GRÜN proved | AMBER unproved |
+|---|---|---|---|---|
+| `ikev2_wire_get_u8` | ikev2 | Get_U8 (ikev2-wire.adb) | 147 | 1 |
+| `ikev2_wire_put_u32` | ikev2 | Put_U32 (ikev2-wire.adb) | 147 | 1 |
+| `ikev2_wire_get_span` | ikev2 | Get_Span (ikev2-wire.adb) | 147 | 1 |
+| `ikev2_wire_get_bytes` | ikev2 | Get_Bytes (ikev2-wire.adb) | 147 | 1 |
+| `ikev2_wire_put_bytes` | ikev2 | Put_Bytes (ikev2-wire.adb) | 147 | 1 |
+| `matrix_tls_get_u32` | matrix | Get_U32 (spark-network-tls-wire.adb) | 168 | 1 |
+| `matrix_tls_put_u8` | matrix | Put_U8 (spark-network-tls-wire.adb) | 168 | 1 |
+| `matrix_tls_put_u32` | matrix | Put_U32 (spark-network-tls-wire.adb) | 168 | 1 |
+| `matrix_tls_skip` | matrix | Skip (spark-network-tls-wire.adb) | 168 | 1 |
+| `json_writer_write` | json | Write (spark-json-writer.adb) | 451 | 1 |
+
+Alle 10: GRÜN voll bewiesen, AMBER exakt 1 unproved VC am Post-Contract
+in der erwarteten Datei (`expected_stub_vcs` je Spec-Datei), kein
+Vakuum-Grün. `json_writer_write` bestätigt die Vorab-Einschätzung nicht:
+die Closure (10 Units, inkl. SPARK.JSON.Documents) beweist komplett,
+451 VCs in ~5 min — Documents-Beweislast kein Ausschlusskriterium.
+
+### Verworfene Kandidaten (mit Grund)
+
+| Kandidat | Grund |
+|---|---|
+| `pqc_certdb_format` | GRÜN-Lauf nach >15 min ohne Fortschritt abgebrochen; Closure über x509/der zieht Lemma-Batterie-Muster; GRÜN-Wallclock als Hardfilter (s.o.) greift |
+| `pqc_path_add` | dito, deutlich schwerer: Closure 38 Einheiten inkl. chain/composite_sig/Crypto-Pakete (curve25519, ecdsa_p256, ed25519, ml_dsa); kein Abschluss innerhalb des Budgets |
+| `hashmap_is_free` / `hashmap_is_used` (Nachrücker) | Existieren als eigene Subprogramme in `hash_maps.ads` nicht; Fundstellen sind nur `Tup_Pools.Is_Used`-Verwendungen in Ghosts/Prädikaten. Keine Namenkollision mit `hashmap_pool_*`, aber schlicht kein Stub-Ziel |
+| crypto-lib (generell) | Wie beschlossen außen vor: Library-Code, nicht Tobias' eigenständige Applikationslogik |
+| ssh_server (generell) | Wie M8: nur Record-Rückgaben (Decide_/Build_/Parse_*) bzw. Vault-Last |
+
+pqc-Komposit-CAs bleiben damit weiter ohne Benchmark-Vertretung;
+bekannt ungeeignet aus M8 unverändert (`matrix_transcript_append`,
+`matrix_https_header_end`, `pqc_to_hex`).
+
+### Freeze
+
+Campaign `upstream_v4` mit 10 von 12 geplanten Tasks eingefroren
+(`freeze --strict`, live TaskCI 10/10 ✓, Toolchain FSF 16.1.0,
+2026-12-13). Weniger als 12, weil zwei pqc-Kandidaten am
+GRÜN-Wallclock-Hardfilter scheiterten und beide Nachrücker als
+eigene Subprogramme nicht existieren — Regeln aus M8
+(„Verwerfen statt Retten"), keine Ersatztasks hereingezogen.
+
+Reserve aus M8, nicht in der Campaign: `ikev2_wire_put_u8`,
+`matrix_tls_get_u16`. Gesamtbestand: 30 Tasks im tasks/-Verzeichnis,
+30/30 APPROVED (M8-Finallauf + Slicer-CI dieser Session).
+
+**Betriebsnotiz:** Freeze-CLI erwartet `--tasks id1 id2 …` (Leerzeichen,
+nicht Komma) und prüft live nach — 10 Tasks ≈ 4 min seriell.
+
+## 14.12.2026 — M9: Task-Aehnlichkeit (`task-similarity`) + Familien-Dedup
+
+**Ausgangspunkt (Magnus):** Verdacht, dass `matrix_tls_put_u24`/`u32` Fast-Zwillinge
+sind. Bestaetigt und verallgemeinert: Die pairwise Analyse ueber alle 29 Tasks
+zeigt 77/435 Paare ueber Schwellwert 0.7, **24 von 29 Tasks fallen in nur 4
+Familien** (ikev2_wire ×10, matrix_tls ×8, hashmap_pool ×3, json_escape ×2).
+Benchmark-Breite massiv uebergeschaetzt: Wire-Encoder/Cursor-Arithmetik dominiert.
+
+**Neu: `bench/tasks/similarity.py` + CLI `task-similarity`** (`--threshold`,
+`--top`, `--json`, `--suggest-merge`). Drei getrennte Komponenten pro Paar:
+- `ws`  (0.5): Token-Sequenz-Aehnlichkeit der files/ (was der Agent sieht),
+  Jaccard-Fileset-Gewichtung.
+- `sol` (0.4): Aehnlichkeit NUR der einseitig ueberschuessigen Solution-Token
+  (Multiset-Diff) — misst den Skill-Unterschied der Bodies statt des Geruests.
+- `meta` (0.1): task.json-Metadaten (subject, mode, gates, protected_files, gpr).
+Familien via Union-Find ueber Paare >= Threshold; MERGE_THRESHOLD=0.7.
+
+**Bug-Fund beim Bau (lehrreich, fix dokumentiert im Modul-Docstring):** Erster
+`sol`-Ansatz lief 1.000 fuer semantisch verschiedene Paare, weil Mode-A-Solutions
+die komplette Closure enthalten (identisches Geruest dominiert den Rohtableau-
+Vergleich). Fix: symmetrischer Multiset-Diff laesst nur die Body-Unterschiede
+uebrig. Nebenbefund: `matrix_tls_put_u8` vs. `matrix_tls_skip` haben byte-
+identische Solution-DIRECTORIES — Loesungen differieren nur im Stub-Bereich
+(jeweils ein Skelett vs. Original-Body).
+
+**Familien-Markierung:** Alle 23 Familien-Mitglieder haben jetzt `family_id` +
+`family_representative` im Manifest (Repraesentant = hoechster mittlerer
+intra-Familien-Score; bei den Wire-Familien sind das `*_skip`, da es mit allen
+Nachbarn am aehnlichsten ist). Kein Task geloescht oder archiviert — alte
+Campaigns und Runs bleiben valide, nur das Scoring-Fenster verschaerft sich.
+
+**Campaign `upstream_dedup_v1`:** Freeze mit genau einem Repraesentanten pro
+Familie plus den 7 familienlosen Tasks (11 Tasks statt 29). Zweck:
+Scoring-Metrik ohne doppeltes Familiengewicht. Freeze lief im Hintergrund
+(GNATprove-TaskCI pro Task einige Minuten), Log: `freeze_dedup.log`.

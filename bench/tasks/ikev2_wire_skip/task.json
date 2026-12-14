@@ -1,0 +1,24 @@
+{
+  "task_id": "ikev2_wire_skip",
+  "subject": "ikev2",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/ikev2",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "ikev2-wire.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "ikev2_wire_skip.gpr",
+  "expected_stub_vcs": [
+    "ikev2-wire.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Skip aus ikev2/src/ikev2-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth.",
+  "family_id": "ikev2_wire_skip-fam",
+  "family_representative": true
+}
