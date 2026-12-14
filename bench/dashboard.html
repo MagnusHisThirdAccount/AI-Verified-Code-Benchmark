@@ -414,6 +414,13 @@ async function loadModels() {
   } catch (e) { console.warn("Modelle nicht ladbar:", e); modelLoaded = false; }
 }
 
+// ===== Familien-Infos (M9-Dedup): task_id -> {family_id, representative} =====
+let FAMILY_INFO = {};
+async function loadFamilyInfo() {
+  try { FAMILY_INFO = await fetchJson("/api/task-families"); } catch (e) { FAMILY_INFO = {}; }
+}
+loadFamilyInfo();
+
 // ===== Task-Auswahl-Dropdown (Mehrfachauswahl) neben dem Modell-Dropdown =====
 // EXECUTABLE_TASKS: vom Server geladen (/api/executable-tasks), Fallback unten.
 let EXECUTABLE_TASKS = new Set(["demo_arrays_real", "toy_increment"]);
@@ -541,9 +548,16 @@ async function renderTaskPanel() {
         "font-size:12px;border-radius:6px;cursor:pointer;" + (executable ? "" : "opacity:.5;");
       row.title = executable ? "ausführbar — ankreuzbar"
                              : "nicht ausführbar (kein Harness registriert)";
+      const fam = FAMILY_INFO[t.task_id];
+      let famBadge = "";
+      if (fam) {
+        famBadge = fam.representative
+          ? ' <span style="color:var(--accent);font-size:10px;" title="Familien-Repräsentant (M9-Dedup)">★ ' + fam.family_id.replace("-fam","") + '</span>'
+          : ' <span style="color:var(--dim);font-size:10px;" title="Duplikat: Familie ' + fam.family_id + ' — Repräsentant läuft in upstream_dedup_v1">◆ dup</span>';
+      }
       row.innerHTML = `<input type="checkbox" class="task-ck" data-task="${t.task_id}"
           ${selectedTasks.has(t.task_id) ? "checked" : ""} ${executable ? "" : "disabled"}>
-        <span class="mono">${t.task_id}</span>
+        <span class="mono">${t.task_id}</span>${famBadge}
         <span style="margin-left:auto;color:var(${executable ? "--ok" : "--dim"});font-size:11px;">
           ${executable ? "▶ ausführbar" : "(nur Anzeige)"}</span>`;
       row.querySelector(".task-ck").onchange = (ev) => {
@@ -1038,8 +1052,15 @@ async function loadTasksOfBenchmark() {
       const marker = isActive
         ? (activeTask.running ? ' <span class="ok">◀ läuft</span>' : ' <span class="ok">• letzte</span>')
         : "";
+      const fam = FAMILY_INFO[t.task_id];
+      let famBadge = "";
+      if (fam) {
+        famBadge = fam.representative
+          ? ' <span style="color:var(--accent);font-size:10px;" title="Familien-Repräsentant (M9-Dedup)">★ ' + fam.family_id.replace("-fam","") + '</span>'
+          : ' <span style="color:var(--dim);font-size:10px;" title="Duplikat: Familie ' + fam.family_id + ' — Repräsentant läuft in upstream_dedup_v1">◆ dup</span>';
+      }
       div.innerHTML = `<div style="display:flex;justify-content:space-between;">` +
-        `<span class="mono">${t.task_id}${marker}</span>` +
+        `<span class="mono">${t.task_id}${famBadge}${marker}</span>` +
         `<span>${verdict}</span></div>` +
         `<div style="color:var(--dim);margin-top:2px;">Modus ${t.mode} · max ${t.max_cycles} Zyklen · ` +
         `${t.runs_ok||0}/${t.runs_total} Runs ok${t.models && t.models !== "–" ? " · " + t.models : ""}` +

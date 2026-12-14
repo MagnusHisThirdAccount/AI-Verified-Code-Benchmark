@@ -5,20 +5,93 @@ Panel:  http://localhost:8420/
 """
 from __future__ import annotations
 
+import hmac
+import hashlib
 import json
+import secrets as _secrets
 import threading
 import time
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
 
 from bench import RESULTS_DIR, STATE_FILE, ROOT
 from bench import db as _dbmod
 app = FastAPI(title="Bench Dashboard")
 
 TEMPLATE = ROOT / "dashboard.html"
+
+
+# ---------------------------------------------------------------------------
+# Basic-Auth (11.12.2026): schuetzt ALLE Routen (Seite + API). Zugangsdaten
+# liegen in bench/secrets.sh (DASHBOARD_USER / DASHBOARD_PASS_HASH), die Datei
+# liegt in .gitignore. Hash = PBKDF2-SHA256, 200k Iterationen, Salt wird beim
+# Generieren fest im Hash-String kodiert (Format: pbkdf2$iter$salt$hash_hex).
+# Ohne secrets.sh (z. B. lokal ohne Fernzugriff) laeuft das Dashboard ohne
+# Auth weiter — Cloudflare-Tunnel + Auth sollen zusammengehören.
+# ---------------------------------------------------------------------------
+_DASH_USER = ""
+_DASH_PASS_RECORD = ""  # "pbkdf2$<iter>$<salt_hex>$<hash_hex>"
+
+_secrets_file = ROOT / "secrets.sh"
+if _secrets_file.exists():
+    _ns: dict = {}
+    exec(compile(_secrets_file.read_text(), str(_secrets_file), "exec"), _ns)
+    _DASH_USER = str(_ns.get("DASHBOARD_USER", ""))
+    _DASH_PASS_RECORD = str(_ns.get("DASHBOARD_PASS_RECORD", ""))
+
+_AUTH_REALM = 'Basic realm="Bench Dashboard"'
+
+
+def _pbkdf2(password: str, salt: bytes, iterations: int) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+
+
+def _parse_record(record: str):
+    """'pbkdf2$iter$salt_hex$hash_hex' -> (iterations, salt, hash) oder None."""
+    try:
+        scheme, iters, salt_hex, hash_hex = record.split("$")
+        if scheme != "pbkdf2":
+            return None
+        return int(iters), bytes.fromhex(salt_hex), bytes.fromhex(hash_hex)
+    except Exception:
+        return None
+
+
+def _auth_ok(header: str) -> bool:
+    if not (_DASH_USER and _DASH_PASS_RECORD):
+        return True  # keine secrets.sh -> lokale Nutzung ohne Auth
+    try:
+        scheme, _, cred = header.partition(" ")
+        if scheme.lower() != "basic":
+            return False
+        import base64
+        user, _, pw = base64.b64decode(cred).decode("utf-8", "ignore").partition(":")
+    except Exception:
+        return False
+    if not hmac.compare_digest(user, _DASH_USER):
+        return False
+    parsed = _parse_record(_DASH_PASS_RECORD)
+    if parsed is None:
+        return False
+    iters, salt, expected = parsed
+    got = _pbkdf2(pw, salt, iters)
+    return hmac.compare_digest(got, expected)
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if not (_DASH_USER and _DASH_PASS_RECORD) or _auth_ok(
+        request.headers.get("authorization", "")
+    ):
+        return await call_next(request)
+    return Response(
+        status_code=401,
+        headers={"WWW-Authenticate": _AUTH_REALM},
+        content="Authentifizierung erforderlich",
+    )
 
 # Modell-Liste von OpenRouter (public Endpoint, kein Key noetig), 1h gecacht
 _MODEL_CACHE: dict = {"ts": 0.0, "list": []}
@@ -460,6 +533,29 @@ def _task_models(task_id: str) -> str:
         ) or "–"
     except Exception:
         return "–"
+
+
+@app.get("/api/task-families")
+def task_families() -> dict:
+    """Familien-Info (M9-Dedup) aus den Manifesten: task_id -> {family_id,
+    representative} fuer alle Tasks mit family_id. Duplikate (nicht-Repraesentanten)
+    kennen so ihre Familie direkt an der Task-Zeile."""
+    from bench.tasks.registry import TASKS_DIR, MANIFEST_NAME
+    out: dict[str, dict] = {}
+    for d in sorted(TASKS_DIR.iterdir()):
+        mf = d / MANIFEST_NAME
+        if not (d.is_dir() and mf.exists()):
+            continue
+        try:
+            m = json.loads(mf.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if m.get("family_id"):
+            out[d.name] = {
+                "family_id": m["family_id"],
+                "representative": bool(m.get("family_representative")),
+            }
+    return out
 
 
 @app.get("/api/runs")
