@@ -1582,3 +1582,60 @@ getrennten Temp-Dirs und kollidieren nicht). Vektor-Erkennung: `.txt`
 - Langfristig: `cached`-Flag in die DB (cycles.oracle) uebernehmen, um im
   Dashboard sichtbar zu machen, ob ein Orakel-Ergebnis aus dem Cache
   stammt (Rein-Optimierung, kein Korrektheitsgewicht).
+
+
+## 15.12.2026 (I) — M13: Mutationsprobe (`mutation_probe`) — der Test fuer den Test
+
+### Motivation
+
+Ein Orakel kann stillschweigend blind sein: Treiber-Logik, Vektorprotokoll,
+Serialisierung, Vergleich — eine Schicht reicht, damit JEDE Implementation
+durchrautscht. Die Mutationsprobe (Klassiker: DeMillo/Lipton/Sayward 1978)
+injiziert absichtlich plausible Fehler in die Musterloesung und verlangt,
+dass das Orakel sie findet. Ohne Probe weiss man nur, dass das Orakel
+*laeuft*; mit Probe weiss man, dass es *misst*. Fuer die Masterarbeit ist
+das die Auditierbarkeit des Differential-Kriteriums.
+
+### Design (`bench/verify/mutation_probe.py`)
+
+- **Regeln pro Task** in `MUTATION_RULES`: jede Regel ist
+  `(name, anchor, pattern, replacement, rationale)`. Der Anchor scope't die
+  Regex auf einen Funktionskoerper (z.B. `procedure Put_U24` bis
+  `end Put_U24;`), damit keine Fehltreffer in Nachbarprozeduren entstehen.
+- **Leere-Mutation-Assert**: Greift die Regel nicht (Regex trifft nicht),
+  wird die Probe als `error` gefuehrt, nicht als Ergebnis — sonst wuerde
+  man versehentlich eine Nullprobe auditieren.
+- **Runner**: Solution kopieren, Transformation anwenden, gnat.adc
+  nachziehen, `check_behavior()` — Referenz kommt aus dem M12-Cache, Kosten
+  pro Probe ~1 s (nur Kandidaten-Build).
+- **Ergebnisklassen**: `killed` (Mismatches -> Orakel sieht den Fehler),
+  `survived` (0 Mismatches -> Vektorluecke ODER Orakel-Bug), `error`
+  (Regel griff nicht / Build brach).
+- **Exit-Code**: Nicht-0, wenn eine Mutation survives — damit ist das
+  Audit in Daily-Tasks/CI schaltbar.
+- **Report**: `results/mutation_reports/<task_id>.md` (Tabelle + Summary);
+  Survival-Eintraege muessen manuell begruendet werden (Vektoren nachlegen
+  oder Regel als "ausserhalb der Spec" streichen).
+
+### Erste Probe: `matrix_tls_put_u24` (3/3 killed)
+
+| Mutation | Status | Mismatches | Befund |
+|---|---|---|---|
+| `advance_off_by_one` (+3 -> +4) | killed | 133/213 | pos-Versatz sichtbar |
+| `byte_order_swapped` (MSB->LSB zuerst) | killed | 30/213 | Endianness-Falle scharf |
+| `guard_widened` (>=3 -> >=2) | killed | 213-vs-2 Zeilen | Boundary-Faelle fangen Randverletzungen; Kandidaten-Lauf bricht erwartbar |
+
+Interpretation: Die drei Standard-Fehlerklassen (Off-by-one, Endianness,
+Grenzcheck) werden vom Vektorset erkannt. Das Orakel ist fuer diesen Task
+als messfaehig auditiert.
+
+### Offen / Naechste Schritte
+
+- Registry fuer weitere Familien fuellen, sobald deren Treiber stehen
+  (ikev2/json-Mutationen sind die gleichen Klassen mit anderen Anchors).
+- `guard_widened`-Befund beachten: Ein Borderline-Kandidatenlauf bricht
+  mit Constraint-Error statt sauberem Mismatch — fuer sauberes Feedback
+  ans LLM waere ein Catch-and-report im Treiber ideal (beobachten, nicht
+  blockierend).
+- Spaeter: Probe automatisch im TaskCI ausfuehren, wenn ein Orakel
+  erstmalig freigeschaltet wird.
