@@ -122,6 +122,15 @@ def init_db() -> None:
         for col in ("llm_wall_s", "gnatprove_wall_s"):
             if col not in cols:
                 con.execute(f"ALTER TABLE cycles ADD COLUMN {col} REAL DEFAULT 0")
+        # M11: Orakel-Status pro Zyklus (passed|mismatch|error), damit das
+        # Diagramm sieht, WARUM ein proof-gruener Zyklus weitergelaufen ist.
+        if "oracle" not in cols:
+            con.execute("ALTER TABLE cycles ADD COLUMN oracle TEXT")
+        # M11: Zyklus wird pro Run genau einmal gefuehrt (Upsert-Ziel).
+        # Der Agent-Loop persistiert einen Zyklus zweimal (nach GNATprove,
+        # nach Orakel) — der Unique-Index + ON CONFLICT machen das zum Update.
+        con.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_cycles_run_cycle
+                       ON cycles(run_id, cycle)""")
         # M4: task_hash in runs nachziehen (Vergleichbarkeit von Runs)
         run_cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
         if "task_hash" not in run_cols:
@@ -201,22 +210,27 @@ def benchmark_overview() -> list[dict]:
                 ORDER BY bt.benchmark_id, t.task_id
                 """
             ).fetchall()
+            # Modell-Breakdown pro Suite (aus runs gejoint via benchmark_tasks).
+            # FIX (14.12., zweiter Vorfall): Alle drei Queries muessen INNERHALB
+            # des with-Blocks laufen. Beim FD-Leak-Fix von heute lag diese Query
+            # ausserhalb -> ProgrammingError (connection closed), der vom
+            # except sqlite3.Error geschluckt wurde -> leerer Endpoint
+            # -> Dashboard-Dropdown ohne Tasks.
+            models_rows = con.execute(
+                """
+                SELECT bt.benchmark_id, r.model,
+                       COUNT(r.run_id) AS runs, SUM(r.success) AS ok
+                FROM benchmark_tasks bt
+                JOIN runs r ON r.task_id = bt.task_id
+                GROUP BY bt.benchmark_id, r.model
+                ORDER BY bt.benchmark_id, r.model
+                """
+            ).fetchall()
         by_suite: dict[str, dict] = {}
         for s in suites:
             by_suite[s["benchmark_id"]] = {
                 "benchmark_id": s["benchmark_id"], "name": s["name"], "tasks": [],
             }
-        # Modell-Breakdown pro Suite (einmal, aus runs gejoint via benchmark_tasks)
-        models_rows = con.execute(
-            """
-            SELECT bt.benchmark_id, r.model,
-                   COUNT(r.run_id) AS runs, SUM(r.success) AS ok
-            FROM benchmark_tasks bt
-            JOIN runs r ON r.task_id = bt.task_id
-            GROUP BY bt.benchmark_id, r.model
-            ORDER BY bt.benchmark_id, r.model
-            """
-        ).fetchall()
         suite_models: dict[str, list[str]] = {}
         for m in models_rows:
             suite_models.setdefault(m["benchmark_id"], []).append(
@@ -336,15 +350,24 @@ def record_cycle(run, rec) -> None:
                 """INSERT INTO cycles
                    (run_id, cycle, open_vcs, proved_vcs, wall_s,
                     tokens_in, tokens_out, cost_usd, tampered, error,
-                    llm_output, unproved_list, llm_wall_s, gnatprove_wall_s)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    llm_output, unproved_list, llm_wall_s, gnatprove_wall_s,
+                    oracle)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(run_id, cycle) DO UPDATE SET
+                     open_vcs=excluded.open_vcs, proved_vcs=excluded.proved_vcs,
+                     wall_s=excluded.wall_s, cost_usd=excluded.cost_usd,
+                     tampered=excluded.tampered, error=excluded.error,
+                     llm_output=excluded.llm_output,
+                     unproved_list=excluded.unproved_list,
+                     gnatprove_wall_s=excluded.gnatprove_wall_s,
+                     oracle=excluded.oracle""",
                 (run.run_id, rec.cycle, rec.open_vcs, rec.proved_vcs, rec.wall_s,
                  rec.tokens_in, rec.tokens_out, rec.cost_usd,
                  1 if rec.tampered else 0, rec.error,
                  rec.llm_output,
                  json.dumps(rec.unproved_list, ensure_ascii=False)
                  if rec.unproved_list else None,
-                 rec.llm_wall_s, rec.gnatprove_wall_s),
+                 rec.llm_wall_s, rec.gnatprove_wall_s, rec.oracle),
             )
     except sqlite3.Error:
         pass

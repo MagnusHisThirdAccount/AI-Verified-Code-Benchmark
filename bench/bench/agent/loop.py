@@ -230,15 +230,27 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                     run.reason = f"behave_error: {e}"
                 if behave is None:
                     # Oracle-Crash darf NICHT als Erfolg durchrutschen
-                    # (fail-closed): Run mit klarer Meldung abbrechen.
+                    # (fail-closed). M11: Auch hier weitermachen (neuer
+                    # Zyklus mit Feedback); der Run endet spaeter ueber
+                    # max_cycles, falls der Crash wiederholt auftritt.
                     run.success = False
+                    rec.oracle = "error"
+                    run.cycles[-1] = rec
+                    db.record_cycle(run, rec)  # Zyklus-Update persistieren
                     _publish_state(run, task, "gate",
                                    extra={"unproved_list": [run.reason]})
                     feedback = f"ORACLE-FEHLER: {run.reason}"
                     continue
                 if not behave.passed:
+                    # M11: Mismatch ist kein Abbruch mehr, sondern ein
+                    # normales Gate-Fail: Naechster Zyklus startet mit dem
+                    # Mismatch-Feedback. Bei max_cycles endet der Run mit
+                    # reason='behave_mismatch' (letzte Ursache gewinnt).
                     run.success = False
                     run.reason = "behave_mismatch"
+                    rec.oracle = "mismatch"
+                    run.cycles[-1] = rec
+                    db.record_cycle(run, rec)  # Zyklus-Update persistieren
                     if behave.mismatch:
                         feedback = ("ORACLE-MISMATCH: Verhalten weicht von der "
                                     "Musterloesung ab: " +
@@ -249,6 +261,10 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                     _publish_state(run, task, "gate",
                                    extra={"unproved_list": [feedback]})
                     continue
+                # Orakel bestanden: Zyklus erfolgreich markieren
+                rec.oracle = "passed"
+                run.cycles[-1] = rec
+                db.record_cycle(run, rec)  # Zyklus-Update persistieren
             run.success = True
             run.reason = "gate_passed"
             break

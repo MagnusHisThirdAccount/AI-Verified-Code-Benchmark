@@ -33,6 +33,9 @@ class CycleRecord:
     tokens_out: int = 0
     cost_usd: float = 0.0
     tampered: bool = False             # Checksum-Verstoß in diesem Zyklus
+    oracle: str | None = None          # Orakel-Status dieses Zyklus:
+                                       #   None = kein Orakel/abhängig vom Gate
+                                       #   "passed" | "mismatch" | "error"
     error: str | None = None
     llm_output: str | None = None      # vollständige Modellantwort (Raw)
     unproved_list: list[str] = field(default_factory=list)  # GNATprove-Bewertung

@@ -694,6 +694,7 @@ def run_cycles(run_file: str) -> list[dict]:
                 "tokens_in": c.get("tokens_in"),
                 "tokens_out": c.get("tokens_out"),
                 "tampered": c.get("tampered"),
+                "oracle": c.get("oracle"),
                 "error": c.get("error"),
                 "llm_output": c.get("llm_output"),
                 "unproved_list": c.get("unproved_list"),

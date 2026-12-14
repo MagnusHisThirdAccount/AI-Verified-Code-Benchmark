@@ -201,6 +201,9 @@
         <marker id="arrowhead-red" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
           <polygon points="0 0, 8 3, 0 6" fill="#f87171"/>
         </marker>
+        <marker id="arrowhead-orange" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#fbbf24"/>
+        </marker>
       </defs>
       <!-- Bidirektionaler Zyklus: LLM <=> GNATprove (immer sichtbar, heiss im Lauf) -->
       <line id="pipe-loop-fwd" class="pipe-loop" x1="245" y1="38" x2="415" y2="38"/>
@@ -213,9 +216,9 @@
       <!-- Oracle -> Fertig (nur verhaltensidentisch zaehlt als Erfolg) -->
       <line x1="840" y1="55" x2="900" y2="55" class="pipe-arrow"/>
       <text x="870" y="45" class="pipe-label" text-anchor="middle">match ✓</text>
-      <!-- Oracle -> Abbruch: Behave-Mismatch bei sonst beweisbarem Code -->
-      <line id="pipe-behave-abort" x1="775" y1="80" x2="775" y2="128" class="pipe-error" opacity=".35"/>
-      <text id="pipe-behave-abort-label" x="775" y="100" class="pipe-error-label" text-anchor="middle" opacity=".35">mismatch ×</text>
+      <!-- M11: Oracle-Mismatch = Ruecklauf zum LLM (neuer Zyklus mit Mismatch-Feedback), kein Abbruch -->
+      <path id="pipe-behave-loop" class="pipe-loop" d="M 707 80 C 707 150, 152 150, 152 82" marker-end="url(#arrowhead-orange)"/>
+      <text id="pipe-behave-loop-label" class="pipe-loop-label" x="430" y="185" text-anchor="middle">mismatch → neuer Zyklus</text>
       <!-- GNATprove -> Abbruch (direkt; Grundpfad immer sichtbar, Rot-Glow bei fail) -->
       <line id="pipe-abort-arrow" x1="492" y1="80" x2="492" y2="128" class="pipe-error"/>
       <text id="pipe-abort-label" x="492" y="100" class="pipe-error-label" text-anchor="middle">fail ×</text>
@@ -243,7 +246,7 @@
       <g id="stage-abort" class="stage">
         <rect x="420" y="128" width="355" height="46" rx="8"/>
         <text x="597" y="148" text-anchor="middle">Abbruch</text>
-        <text x="597" y="164" text-anchor="middle" class="sub">Beweis-Fail · Behave-Mismatch · max. Zyklen</text>
+        <text x="597" y="164" text-anchor="middle" class="sub">Beweis-Fail · max. Zyklen</text>
       </g>
     </svg>
   </div>
@@ -937,7 +940,16 @@ let convSignature = "";  // aenderungserkennung: kein re-render ohne neue daten
 
 function appendConvPoint(runId, lc) {
   const pts = convData[runId] = convData[runId] || [];
-  if (pts.length < lc.cycle) pts.push({x: lc.cycle, y: lc.open_vcs});
+  if (pts.length < lc.cycle) {
+    // M11: Event-Markierungen pro Punkt (tamper/mismatch/oracle-error)
+    // fuer Punkt-Styling in renderConv().
+    pts.push({
+      x: lc.cycle, y: lc.open_vcs,
+      proved: lc.proved_vcs,
+      event: (lc.oracle === "mismatch" || lc.oracle === "error")
+               ? "oracle" : (lc.tampered ? "tamper" : null),
+    });
+  }
   renderConv();
 }
 
@@ -953,17 +965,25 @@ function renderConv() {
   convSignature = sig;
 
   const PALETTE = ["#6d4aff","#4f8bff","#34d399","#fbbf24","#f87171","#22d3ee","#c084fc"];
-  const datasets = runs.map(([rid, pts], i) => ({
-    label: rid.split("_").slice(-1)[0] + " #" + rid.slice(0,8),
-    data: pts.map(p=>({x:p.x,y:p.y})),
-    borderColor: PALETTE[i % PALETTE.length],
-    backgroundColor: PALETTE[i % PALETTE.length] + "33",
-    borderWidth: 2,
-    pointRadius: 3,
-    pointHoverRadius: 5,
-    tension: 0.25,
-    fill: false,
-  }));
+  const datasets = runs.map(([rid, pts], i) => {
+    const col = PALETTE[i % PALETTE.length];
+    // M11: Punkt-Styles je Event — mismatch/oracle = orange Punkt, tamper = rot
+    const ptColors = pts.map(p =>
+      p.event === "oracle" ? "#fbbf24" : (p.event === "tamper" ? "#f87171" : col));
+    return {
+      label: rid.split("_").slice(-1)[0] + " #" + rid.slice(0,8),
+      data: pts.map(p=>({x:p.x,y:p.y})),
+      borderColor: col,
+      backgroundColor: col + "33",
+      borderWidth: 2,
+      pointRadius: pts.map(p => p.event ? 6 : 3),
+      pointHoverRadius: 6,
+      pointBackgroundColor: ptColors,
+      pointBorderColor: ptColors,
+      tension: 0.25,
+      fill: false,
+    };
+  });
   const ctx = document.getElementById("conv").getContext("2d");
 
   if (convChart) {
@@ -985,7 +1005,23 @@ function renderConv() {
         y: { title:{display:true,text:"Offene VCs"}, beginAtZero:true,
              grid: { color: "rgba(36,42,60,.45)" } }
       },
-      plugins: { legend: { display: runs.length>1 } }
+      plugins: {
+        legend: { display: runs.length>1 },
+        tooltip: {
+          callbacks: {
+            afterLabel: (item) => {
+              const rid = runs[item.datasetIndex][0];
+              const p = convData[rid][item.dataIndex];
+              if (!p) return "";
+              const bits = [];
+              if (p.proved != null) bits.push(`bewiesen: ${p.proved}`);
+              if (p.event === "oracle") bits.push("\u26a0 Oracle nicht bestanden \u2192 neuer Zyklus");
+              if (p.event === "tamper") bits.push("\u26d4 gesch\u00fctzte Datei ver\u00e4ndert");
+              return bits;
+            },
+          },
+        },
+      }
     }
   });
 }
@@ -1273,11 +1309,17 @@ async function loadCycles(runFile) {
       div.style.cssText = "padding:7px 9px;border:1px solid var(--line);border-radius:7px;" +
         "margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;" +
         "align-items:center;font-size:12px;";
+      // M11: Orakel-Status sichtbar machen (proof-gruen reicht nicht mehr)
+      const oracleBit = c.oracle === "mismatch"
+        ? ' <span class="warn" title="Behavior-Oracle nicht bestanden — nächster Zyklus">⊙ mismatch→Zyklus</span>'
+        : (c.oracle === "error"
+            ? ' <span class="bad" title="Behavior-Oracle-Crash">⊙ oracle-error→Zyklus</span>'
+            : (c.oracle === "passed" ? ' <span class="ok" title="Oracle bestanden">⊙ ok</span>' : ""));
       const verdict = (c.open_vcs === 0 && (c.proved_vcs||0) > 0)
-        ? '<span class="ok">✓ grün</span>'
+        ? '<span class="ok">✓ grün</span>' + oracleBit
         : ((c.open_vcs === 0 && (c.proved_vcs||0) === 0)
-            ? '<span class="bad">∅ keine Checks</span>'
-            : (c.tampered ? '<span class="bad">⚠ tamper</span>'
+            ? '<span class="bad">∅ keine Checks</span>' + oracleBit
+            : (c.tampered ? '<span class="bad">⚠ tamper</span>' + oracleBit
                           : `<span class="warn">${c.open_vcs} offen</span>`));
       div.innerHTML = `<span class="mono">Zyklus ${c.cycle}</span> ${verdict}` +
         `<span style="color:var(--dim)">${Math.round(c.wall_s||0)}s` +
