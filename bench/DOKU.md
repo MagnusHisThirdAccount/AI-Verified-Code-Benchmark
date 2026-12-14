@@ -1694,3 +1694,49 @@ Tasks orakel-bereit (alle mit gecachten Referenzen). Naechste Familie:
 matrix_tls-get-Seite (7 weitere, Treiber fast identisch zur matrix-put-Datei)
 und json_escape. Mutations-Registry hat Regeln fuer 3 Tasks; weitere folgen
 mit den Familien.
+
+
+## 15.12.2026 (III) — M13-III: matrix-TLS-get-Orakel (5 Tasks) + Treiber-Haertung
+
+### Treiber-Haertung (beide Familientreiber)
+
+Problem aus der M13-Probe: Ein Kandidat mit umgangenem Grenzcheck
+("guard_widened") lasse die Orakel-Binary mit Constraint-Error abstuerzen
+statt sauberes Feedback zu liefern. Fix: Der Dispatch+Epilog-Block pro
+Vektorzeile steht jetzt unter einem Exception-Guard. Ein crashter
+Kandidat produziert eine "EXC fn=<name>"-Zeile — die ist in der Referenz
+nicht vorhanden und wird daher als Mismatch gezaehlt, der Lauf laeuft
+weiter. Getestet an get_u16 (ikev2 UND matrix): passed=False,
+mismatches an den Grenzvektoren, exakt die mutierten Zeilen.
+
+Wichtig: Durch die Treiber-Aenderung aendert sich der Fingerprint, alle
+Referenz-Caches wurden ordnungsgemaess invalidiert und neu gebaut
+(Fingerprint-Invalidierung arbeitet wie designed).
+
+### matrix-TLS-get-Seite (oracle_drivers/matrix_tls.ada)
+
+Ein Treiber fuer matrix_tls_get_u8/u16/u24/u32/skip (und put_u24/u32,
+falls ein Task keinen task-lokalen Treiber hat). Wie ikev2: Format
+"<fn> <pos> <arg>", Buffer 64, Init (I*7+13) mod 256, Epilog-Sonde
+Get_U8. Typ-Aliase gehen direkt auf SPARK.Network.TLS.Types (Octet/U16/
+U32) und Wire.U24 (3-Octet-TLS-Feld), weil types.ads U24 nicht exportiert.
+
+### Vektoren + Probe
+
+- gen_vectors: MATRIX_GET_BOUNDARY (Randfaelle pro get-Funktion inkl.
+  U24-Grenzen 61/62/63/64) + 200 seeded Zufallsvektoren je Task.
+  Generiert: 202-206 Zeilen je Task (5 Dateien).
+- Smoke: alle 5 matrix-get-Tasks passed=True, Referenzen gecacht.
+- Mutationsprobe matrix_tls_get_u16: 2/2 killed (advance 182/205,
+  guard-widened jetzt als EXC-Mismatch sichtbar statt Crash).
+- Bestandsproben nach Treiber-Neuaufbau revalidiert: ikev2_wire_get_u16
+  3/3 killed, matrix_tls_put_u24 3/3 killed.
+
+### Stand Orakel-Ausstattung
+
+16 von 30 Tasks orakel-bereit (matrix 6, ikev2 10), alle Referenzen
+gecacht, Haertung in beiden Wire-Familien aktiv. Offen: json_escape
+(2 Tasks, String-Protocol), matrix_tls_put_u8 (hat task-lokalen Treiber
+bereits? nein — mit matrix_tls.ada abgedeckt), hashmap-Familie (3,
+schwer), json writer/numbers (3, Einzel-Treiber), demo/toy (2, optional).
+Naechster sinnvoller Schritt: json_escape (niedrigster Aufwand, 2 Tasks).

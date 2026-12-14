@@ -94,6 +94,23 @@ MUTATION_RULES: dict[str, list[dict]] = {
             "rationale": "Endianness-Fehler beim Schreiben (low byte first)",
         },
     ],
+    # M13: matrix-get-Seite (gleicher Familientreiber)
+    "matrix_tls_get_u16": [
+        {
+            "name": "advance_off_by_one",
+            "anchor": ("procedure Get_U16 ", "end Get_U16;"),
+            "pattern": r"C\.Pos := C\.Pos \+ 2;",
+            "replacement": "C.Pos := C.Pos + 3;",
+            "rationale": "Cursor-Advance falsch beim Lesen",
+        },
+        {
+            "name": "guard_widened",
+            "anchor": ("procedure Get_U16 ", "end Get_U16;"),
+            "pattern": r"Remaining \(Buf, C\) >= 2",
+            "replacement": "Remaining (Buf, C) >= 1",
+            "rationale": "Grenzcheck umgangen: Haertungstest — EXC-Zeile statt Crash",
+        },
+    ],
     "matrix_tls_put_u24": [
         {
             "name": "advance_off_by_one",

@@ -90,6 +90,31 @@ IKEV2_BOUNDARY: dict[str, list[tuple[str, str]]] = {
 }
 
 
+# M13: matrix_tls-get-Seite — gleiches Familientreiber-Format wie ikev2
+# ("<fn> <pos> <arg>"), der matrix_tls.ada-Treiber bedient get_u8/u16/u24/u32,
+# skip (und put_u24/u32 falls ein Task ohne eigenen Treiber brauchen sollte).
+MATRIX_GET_BOUNDARY: dict[str, list[tuple[str, str]]] = {
+    "matrix_tls_get_u8": [
+        ("1", "0"), ("10", "5a"), ("63", "7f"), ("64", "ff"), ("65", "01"),
+    ],
+    "matrix_tls_get_u16": [
+        ("1", "0001"), ("10", "10d4"), ("62", "abcd"), ("63", "abcd"),
+        ("64", "abcd"),
+    ],
+    "matrix_tls_get_u24": [
+        ("1", "000001"), ("10", "10d4ad"), ("61", "deadbe"), ("62", "deadbe"),
+        ("63", "deadbe"), ("64", "deadbe"),
+    ],
+    "matrix_tls_get_u32": [
+        ("1", "00000001"), ("10", "10d4adde"), ("60", "deadbeef"),
+        ("61", "deadbeef"), ("64", "deadbeef"),
+    ],
+    "matrix_tls_skip": [
+        ("1", "0"), ("1", "3"), ("10", "32"), ("63", "1"), ("64", "4"),
+    ],
+}
+
+
 def _ikev2_line(fn: str, pos: str, arg: str) -> str:
     """M13: eine Treiberzeile im ikev2-Format "<fn> <pos> <arg>"."""
     return f"{fn} {pos} {arg}"
@@ -121,9 +146,13 @@ def generate_random_vectors(task_id: str, n: int = 200,
     """
     rng = random.Random(_seed_for(task_id))
     out = []
-    if task_id.startswith("ikev2_wire_"):
+    if task_id.startswith(("ikev2_wire_", "matrix_tls_get_", "matrix_tls_skip")):
         # fn aus task_id ableiten (get_u16 etc.)
-        fn = task_id.removeprefix("ikev2_wire_")
+        prefix = ("ikev2_wire_" if task_id.startswith("ikev2_wire_")
+                  else "matrix_tls_")
+        fn = task_id.removeprefix(prefix)
+        if task_id.startswith("matrix_tls_skip"):
+            fn = "skip"
         for _ in range(n):
             pos = rng.randint(1, max_pos + 4)
             if fn in ("get_span", "skip"):
@@ -155,6 +184,9 @@ def generate_vectors(task_id: str, n_random: int = 200) -> list[str]:
     if task_id in IKEV2_BOUNDARY:
         fn = task_id.removeprefix("ikev2_wire_")
         boundary = _fn_lines(task_id, fn, IKEV2_BOUNDARY[task_id])
+    elif task_id in MATRIX_GET_BOUNDARY:
+        fn = task_id.removeprefix("matrix_tls_")
+        boundary = _fn_lines(task_id, fn, MATRIX_GET_BOUNDARY[task_id])
     else:
         fam = _family_of(task_id)
         boundary = list(BOUNDARY_VECTORS.get(fam, []))
