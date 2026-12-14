@@ -87,11 +87,30 @@ CREATE TABLE IF NOT EXISTS campaign_tasks (
 """
 
 
-def _conn() -> sqlite3.Connection:
+import contextlib
+
+
+@contextlib.contextmanager
+def _conn():
+    """FD-Leak-Fix (14.12., Root Cause des 'stuck at gnatprove'):
+
+    sqlite3.Connection als Context-Manager macht nur Commit/Rollback,
+    schliesst die Verbindung NICHT. Bei Dashboard-Poll (2s) summierte
+    sich das zu 990+ offenen FDs -> Errno 24 -> Queue-Worker starb ->
+    state.json fror in der letzten Phase ('gnatprove') ein.
+    Jetzt: echter Context-Manager mit close() im finally-Zweig.
+    """
     con = sqlite3.connect(DB_FILE, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    return con
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 def init_db() -> None:

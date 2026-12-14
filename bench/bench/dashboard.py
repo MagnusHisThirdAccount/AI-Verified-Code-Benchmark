@@ -197,6 +197,32 @@ _QUEUE_LOCK = threading.Lock()
 _QUEUE_WORKER: threading.Thread | None = None
 
 
+def _queue_watchdog() -> None:
+    """Supervisor (14.12., FD-Leak-Vorfall): Startet den Queue-Worker neu,
+    wenn er gestorben ist und noch Jobs anstehen. Ohne Watchdog stand die
+    Queue still und state.json fror in der letzten Phase ein, ohne dass
+    das Dashboard es bemerkte."""
+    while True:
+        time.sleep(30)
+        with _QUEUE_LOCK:
+            alive = _QUEUE_WORKER is not None and _QUEUE_WORKER.is_alive()
+            pending = bool(_QUEUE)
+        if pending and not alive:
+            _spawn_queue_worker()
+
+
+def _spawn_queue_worker() -> None:
+    global _QUEUE_WORKER
+    _QUEUE_WORKER = threading.Thread(target=_queue_worker_loop,
+                                     name="bench-queue", daemon=True)
+    _QUEUE_WORKER.start()
+
+
+# Watchdog einmalig starten (daemon: stirbt mit dem Serverprozess)
+threading.Thread(target=_queue_watchdog, name="bench-watchdog",
+                 daemon=True).start()
+
+
 def _write_failed_result(task_id: str, model: str, exc: Exception) -> None:
     """Abgestuerzter Queue-Run als minimalen Result-Datensatz ablegen,
     damit er in der Run-Historie auftaucht ( statt unsichtbar zu versinken)."""
