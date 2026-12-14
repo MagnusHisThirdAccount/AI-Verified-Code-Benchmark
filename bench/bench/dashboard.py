@@ -537,17 +537,18 @@ def _task_models(task_id: str) -> str:
 
 @app.get("/api/task-families")
 def task_families() -> dict:
-    """Familien-Info (M9-Dedup) aus den Manifesten: task_id -> {family_id,
-    representative} fuer alle Tasks mit family_id. Duplikate (nicht-Repraesentanten)
-    kennen so ihre Familie direkt an der Task-Zeile."""
-    from bench.tasks.registry import TASKS_DIR, MANIFEST_NAME
+    """Familien-Info (M9-Dedup) aus den Sidecars: task_id -> {family_id,
+    representative} fuer alle Tasks mit family.json. Die Metadaten liegen
+    bewusst NICHT in task.json, da das Manifest roh gehasht wird und
+    Family-Markierung sonst jeden Campaign-Freeze invalidieren wuerde."""
+    from bench.tasks.registry import TASKS_DIR
     out: dict[str, dict] = {}
     for d in sorted(TASKS_DIR.iterdir()):
-        mf = d / MANIFEST_NAME
-        if not (d.is_dir() and mf.exists()):
+        fam_file = d / "family.json"
+        if not (d.is_dir() and fam_file.exists()):
             continue
         try:
-            m = json.loads(mf.read_text(encoding="utf-8"))
+            m = json.loads(fam_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
         if m.get("family_id"):

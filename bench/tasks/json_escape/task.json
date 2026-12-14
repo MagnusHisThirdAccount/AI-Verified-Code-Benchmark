@@ -18,7 +18,5 @@
     "upstream_v3"
   ],
   "max_cycles": 10,
-  "description": "Escape aus json/src/spark-json-escape.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth.",
-  "family_id": "json_escape-fam",
-  "family_representative": true
+  "description": "Escape aus json/src/spark-json-escape.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
 }

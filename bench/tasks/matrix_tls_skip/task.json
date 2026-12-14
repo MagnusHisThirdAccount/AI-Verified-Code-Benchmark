@@ -18,7 +18,5 @@
     "upstream_v3"
   ],
   "max_cycles": 10,
-  "description": "Skip aus matrix/src/spark-network-tls-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth.",
-  "family_id": "matrix_tls_skip-fam",
-  "family_representative": true
+  "description": "Skip aus matrix/src/spark-network-tls-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
 }

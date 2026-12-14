@@ -18,7 +18,5 @@
     "upstream_v3"
   ],
   "max_cycles": 10,
-  "description": "Put_U16 aus ikev2/src/ikev2-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth.",
-  "family_id": "ikev2_wire_skip-fam",
-  "family_representative": false
+  "description": "Put_U16 aus ikev2/src/ikev2-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
 }

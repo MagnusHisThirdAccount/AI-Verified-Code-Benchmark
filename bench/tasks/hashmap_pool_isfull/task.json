@@ -25,7 +25,5 @@
   ],
   "description": "Is_Full: Whitespace-eleganter Einzeiler mit funktionalem Post (Seqs.Length (Model (Pool).Free) = 0).",
   "max_cycles": 8,
-  "prove_level": 3,
-  "family_id": "hashmap_pool_get-fam",
-  "family_representative": false
+  "prove_level": 3
 }

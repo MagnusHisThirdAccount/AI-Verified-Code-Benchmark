@@ -51,10 +51,15 @@ def _load_writer(ref: str) -> Callable[[Path], None]:
 
 
 def compute_task_hash(task_dir: Path) -> str:
-    """SHA-256 ueber task.json + alle Dateien in files/, solution/, spec.md.
+    """SHA-256 ueber task.json (roh) + alle Dateien in files/, solution/, spec.md.
 
     Sortierte relative Pfade + Inhalt; Hash dient als Fingerprint zur
     Vergleichbarkeit von Runs, nicht als Zufalls-Seed.
+
+    M9-Hinweis (14.12.): Scoring-Metadaten (family_id,
+    family_representative) duerfen NIE in task.json stehen, weil das
+    Manifest roh gehasht wird — sie liegen deshalb in der Sidecar-Datei
+    family.json neben dem Manifest und beeinflussen den Hash nicht.
     """
     h = hashlib.sha256()
     manifest = task_dir / MANIFEST_NAME
