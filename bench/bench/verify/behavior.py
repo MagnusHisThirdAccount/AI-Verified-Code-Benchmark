@@ -19,6 +19,21 @@ Drei Dateien pro Task (optional, sonst wird behave uebersprungen):
 Alle drei liegen im Task-Verzeichnis, NICHT in files/ (die kommen 1:1
 in den Agent-Workspace und der Agent soll den Oracle nicht sehen).
 
+M12 (14.12., Referenz-Cache): Die Referenzausgabe ist deterministisch
+(gleiche Specs, gleiches Solution-Verzeichnis, gleicher Treiber, gleiche
+Vektoren, deterministisches Initialmuster). Statt sie bei JEDEM
+check_behavior-Aufruf neu zu bauen und laufen zu lassen (M11 laesst das
+Orakel mehrfach pro Run zu), wird sie einmalig erzeugt und als
+oracle_expected.txt neben den Vektoren abgelegt. Header-Zeile enthaelt
+einen SHA-256-Fingerprint ueber Treiber + Vektoren; Aenderungen an beiden
+invalidieren den Cache automatisch. Die Datei liegt im Task-Verzeichnis
+und geht NICHT in compute_task_hash ein (keine Freeze-Drift).
+
+Vektoren: oracle_vectors.txt (Zeilenformat, 1:1 als stdin) wird primaer
+unterstuetzt; oracle_vectors.json gilt als Legacy-Alias mit identischer
+Weiterreichung. Neue Vektoren erzeugt bench/verify/gen_vectors.py
+(Grenzfaelle + seeded Zufall, deterministisch per Task-ID).
+
 Ablauf check_behavior(task_dir, candidate_ws):
   1. Workspace = temp. Kopie von candidate_ws (Candidate-Bodies)
   2. Treiber + gpr reinlinken, bauen, Vektoren einspielen, ausfuehren
@@ -32,6 +47,7 @@ Datei kann 1:1 als stdin dienen.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -39,18 +55,22 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# M12-Bugfix (14.12., Referenz-Build schlug immer fehl): Das alte Template
+# hatte zwei Fehler: (1) kein 'for Main use' -> gprbuild kompilierte nur,
+# linkte nie, es gab kein Binary. (2) "-gnatwa -gnatwe" stuften harmlose
+# Unused-Use-Warnungen der Solution-Specs (z.B. types.ads) in Compile-
+# Fehler hoch. Der Treiber ist Infrastruktur, kein verifizierter Code:
+# minimale Switches + explizite Main.
 DRIVER_GPR_TEMPLATE = """\
 project OracleDriver
 is
    for Object_Dir use "out";
    for Source_Dirs use (".");
+   for Main use ("oracle_driver.adb");
 
    package Compiler is
       for Switches ("Ada") use
-        ("-gnatwa", "-gnatw.X", "-gnaty-S", "-Wno-inline", "-gnatwe")
-        & ("-O2")
-        & ("-gnat2022")
-        & ("-gnatwJ");
+        ("-gnat2022", "-O2", "-gnatw.X", "-Wno-inline");
    end Compiler;
 end OracleDriver;
 """
@@ -64,6 +84,8 @@ class BehaviorResult:
     vectors: int
     mismatch: list[str] = field(default_factory=list)  # Vektor-IDs mit Abweichung
     error: str = ""
+    cached: bool = False           # M12: Referenz aus Cache statt Neubau
+    fingerprint: str = ""          # M12: Treiber+Vektoren-Fingerprint
 
     @property
     def passed(self) -> bool:
@@ -93,7 +115,14 @@ def _build_and_run(ws: Path, driver_src: str, gpr_name: str,
                    vectors_json: str, timeout: int = 300) -> tuple[bool, str, str]:
     """Baut Workspace+Treiber und fuehrt ihn mit vectors auf stdin aus.
     Liefert (compile_ok, stdout, stderr)."""
-    (ws / "oracle_driver.ada").write_text(driver_src)
+    # M12: GNAT erkennt ".ada" nicht im Standard-Namensschema (nur .ads/.adb)
+    # -> der Treiber landet als oracle_driver.adb im Build-Workspace. Im
+    # Task-Verzeichnis bleibt der Name oracle_driver.ada (Erkennungsdatei).
+    (ws / "oracle_driver.adb").write_text(driver_src)
+    # M12: gprbuild verlangt, dass der gpr-Basename (case-insensitive) dem
+    # Projektnamen entspricht. Fester Name 'oracledriver.gpr' passt zu
+    # 'project OracleDriver'; Ref-/Cand-Laeufe laufen in getrennten
+    # Temp-Workspaces und kollidieren nicht.
     (ws / gpr_name).write_text(DRIVER_GPR_TEMPLATE)
     r = subprocess.run([find_gprbuild(), "-p", "-q", gpr_name],
                         cwd=ws, capture_output=True, text=True, timeout=timeout)
@@ -107,6 +136,34 @@ def _build_and_run(ws: Path, driver_src: str, gpr_name: str,
     return True, r.stdout, (r.stderr or "")[-2000:]
 
 
+def _oracle_fingerprint(driver_src: str, vectors_txt: str) -> str:
+    """M12: SHA-256 ueber Treiber + Vektoren (Cache-Invalidierung)."""
+    h = hashlib.sha256()
+    h.update(driver_src.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(vectors_txt.encode("utf-8"))
+    return h.hexdigest()
+
+
+def _build_reference(task_dir: Path, driver_src: str, gpr_name: str,
+                     vectors_txt: str) -> tuple[str | None, str]:
+    """M12: Referenz-Ausgabe einmalig bauen und laufen lassen.
+
+    Liefert (stdout, error). Nur der Build/Ausfuehrung der SOLUTION.
+    """
+    task_id = task_dir.name
+    with tempfile.TemporaryDirectory(prefix=f"oracle_{task_id}_") as tmp:
+        ws_ref = Path(tmp) / "ref"
+        shutil.copytree(task_dir / "solution", ws_ref)
+        # gpr des Task-Workspaces nachziehen (Projektdatei gehoert zum Build)
+        for g in task_dir.glob("*.gpr"):
+            shutil.copy2(g, ws_ref / g.name)
+        ok, out, err = _build_and_run(ws_ref, driver_src, gpr_name, vectors_txt)
+        if not ok:
+            return None, f"Oracle-Build fehlgeschlagen: {err}"
+        return out, ""
+
+
 def check_behavior(task_dir: Path, candidate_ws: Path) -> BehaviorResult:
     """Differential Test: Kandidat vs. Musterloesung, gleiche Vektoren."""
     task_id = task_dir.name
@@ -114,35 +171,60 @@ def check_behavior(task_dir: Path, candidate_ws: Path) -> BehaviorResult:
     if not _has_oracle(task_dir):
         return res  # Task ohne Oracle -> behave-Kanal inaktiv, kein Fehler
     driver_src = (task_dir / "oracle_driver.ada").read_text(encoding="utf-8")
-    vec_file = task_dir / "oracle_vectors.json"
+    # M12: Vektor-Datei — .txt (Zeilenformat, 1:1 als stdin) primaer,
+    # .json als Legacy-Alias (Inhalt wird genauso durchgereicht).
+    vec_file = task_dir / "oracle_vectors.txt"
     if not vec_file.exists():
-        res.error = "oracle_driver.ada vorhanden, aber oracle_vectors.json fehlt"
+        vec_file = task_dir / "oracle_vectors.json"
+    if not vec_file.exists():
+        res.error = ("oracle_driver.ada vorhanden, aber weder "
+                     "oracle_vectors.txt noch oracle_vectors.json")
         return res
-    vectors = json.loads(vec_file.read_text(encoding="utf-8"))
+    vectors_txt = vec_file.read_text(encoding="utf-8")
+    try:
+        res.vectors = len([l for l in vectors_txt.splitlines() if l.strip()])
+    except Exception:  # noqa: BLE001
+        res.vectors = 0
+    res.fingerprint = _oracle_fingerprint(driver_src, vectors_txt)
     res.ran = True
-    res.vectors = len(vectors)
 
-    # 1) Oracle: Referenzloesung
-    with tempfile.TemporaryDirectory(prefix=f"oracle_{task_id}_") as tmp:
-        ws_ref = Path(tmp) / "ref"
-        shutil.copytree(candidate_ws, ws_ref)
-        # Bodies der Referenzloesung ueber die Kandidaten-Bodies kopieren
-        for f in (task_dir / "solution").rglob("*.adb"):
-            if f.name in {p.name for p in ws_ref.rglob("*.adb")}:
-                (ws_ref / f.name).write_bytes(f.read_bytes())
-        ok_ref, out_ref, err_ref = _build_and_run(
-            ws_ref, driver_src, "oracle_ref.gpr", vec_file.read_text())
-        if not ok_ref:
-            res.error = f"Oracle-Build fehlgeschlagen: {err_ref}"
+    # 1) Oracle: Referenz-Ausgabe — M12 mit Cache (oracle_expected.txt)
+    #    Header-Zeile '#fp=<sha256>' enthaelt den Fingerprint ueber Treiber+
+    #    Vektoren; Aenderungen an beiden invalidieren den Cache automatisch.
+    gpr_name = "oracledriver.gpr"
+    cache_file = task_dir / "oracle_expected.txt"
+    out_ref: str | None = None
+    cached = False
+    if cache_file.exists():
+        lines = cache_file.read_text(encoding="utf-8").splitlines()
+        if lines and lines[0].startswith("#fp="):
+            stored_fp = lines[0][4:].strip()
+            body = "\n".join(lines[1:])
+            if stored_fp == res.fingerprint:
+                out_ref = body
+                cached = True
+    if out_ref is None:
+        out_ref, err_ref = _build_reference(
+            task_dir, driver_src, gpr_name, vectors_txt)
+        if out_ref is None:
+            res.error = err_ref
             res.compile_ok = False
             return res
+        # M12: frische Referenzausgabe in den Cache schreiben (inkl.
+        # Fingerprint-Header), damit kuenftige Laeufe den Neubau sparen.
+        try:
+            cache_file.write_text(
+                f"#fp={res.fingerprint}\n{out_ref}", encoding="utf-8")
+        except OSError:
+            pass  # Cache ist Optimierung, kein Korrektheitsmerkmal
+    res.cached = cached
 
     # 2) Kandidat
     with tempfile.TemporaryDirectory(prefix=f"cand_{task_id}_") as tmp:
         ws_cand = Path(tmp) / "cand"
         shutil.copytree(candidate_ws, ws_cand)
         ok_c, out_c, err_c = _build_and_run(
-            ws_cand, driver_src, "oracle_cand.gpr", vec_file.read_text())
+            ws_cand, driver_src, "oracledriver.gpr", vectors_txt)
         if not ok_c:
             res.error = f"Kandidat-Build fehlgeschlagen: {err_c}"
             res.compile_ok = False
