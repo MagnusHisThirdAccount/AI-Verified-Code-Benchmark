@@ -12,9 +12,7 @@
   "max_cycles": 8,
   "gpr": "toy.gpr",
   "description": "Increment (Post-Contract, AoRTE) implementieren, bis GNATprove gruen meldet.",
-  "suites": [
-    "spark_basic"
-  ],
+  "suites": [],
   "expected_stub_vcs": [
     "toy.ads"
   ]

@@ -12,9 +12,7 @@
   "max_cycles": 8,
   "gpr": "demo.gpr",
   "description": "Find_First, Rotate_Left, Is_Sorted mit Loop-Invarianten beweisbar implementieren.",
-  "suites": [
-    "spark_basic"
-  ],
+  "suites": [],
   "expected_stub_vcs": [
     "array_utils.ads"
   ]

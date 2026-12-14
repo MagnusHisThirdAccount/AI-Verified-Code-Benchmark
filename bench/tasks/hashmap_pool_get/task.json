@@ -20,9 +20,7 @@
     "spark-containers-parameter_checks.adb",
     "spark-containers-parameter_checks.ads"
   ],
-  "suites": [
-    "spark_basic"
-  ],
+  "suites": [],
   "description": "Get: Liest das Element einer benutzten Zelle; Post bindet an Maps.Get (Model (Pool).Used, Index).",
   "max_cycles": 10,
   "prove_level": 3

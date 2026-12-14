@@ -20,9 +20,7 @@
     "spark-containers-parameter_checks.adb",
     "spark-containers-parameter_checks.ads"
   ],
-  "suites": [
-    "spark_basic"
-  ],
+  "suites": [],
   "description": "Is_Full: Whitespace-eleganter Einzeiler mit funktionalem Post (Seqs.Length (Model (Pool).Free) = 0).",
   "max_cycles": 8,
   "prove_level": 3
