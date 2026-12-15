@@ -1,4 +1,4 @@
 {
-  "family_id": "matrix_tls_skip-fam",
-  "family_representative": false
+  "family_id": "matrix_tls-fam",
+  "family_representative": true
 }
