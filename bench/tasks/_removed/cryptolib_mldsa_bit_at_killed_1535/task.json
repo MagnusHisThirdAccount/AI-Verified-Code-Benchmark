@@ -1,0 +1,20 @@
+{
+  "task_id": "cryptolib_mldsa_bit_at",
+  "subject": "crypto-lib",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/crypto-lib",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-crypto-ml_dsa-internal.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "cryptolib_mldsa_bit_at.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Bit_At aus crypto-lib/src/spark-crypto-ml_dsa-internal.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}
