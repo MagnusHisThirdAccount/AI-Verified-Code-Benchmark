@@ -1,0 +1,14 @@
+  ✓ ikev2_wire_get_bytes (b18ba6659603...)
+  ✓ ikev2_wire_put_u16 (6720ee4808b4...)
+  ✓ json_escape (2cb9aeff5255...)
+  ✓ json_escape_unescape (447330150cba...)
+  ✓ json_lexer_next (a620250d25a4...)
+  ✓ json_numbers_format (d030e7201c27...)
+  ✓ json_writer_write (9548e700656d...)
+  ✓ matrix_https_content_length (dbea5f5f18a2...)
+  ✓ matrix_tls_get_u16 (43ba5340da59...)
+  ✓ matrix_tls_put_u24 (13ef20919a0a...)
+  ✓ pqc_http_path_is (e0f16e346569...)
+
+Campaign 'upstream_dedup_v2' (Familien-Repraesentanten v2: 2 pro Familie (M9-Dedup v2 + pqc_http_path_is), 11 Tasks) mit 11 Task(s) eingefroren.
+Toolchain: FSF 16.1.0

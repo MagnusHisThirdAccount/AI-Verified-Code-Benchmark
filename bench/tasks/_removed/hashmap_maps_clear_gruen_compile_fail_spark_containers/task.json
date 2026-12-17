@@ -1,0 +1,20 @@
+{
+  "task_id": "hashmap_maps_clear",
+  "subject": "hashmap",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/hashmap",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "hash_maps.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "hashmap_maps_clear.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Clear aus hashmap/src/hash_maps.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

@@ -1,0 +1,7 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/pqc_x509_parse
+  Closure (8): spark-crypto.ads spark.ads spark-certificates-der.adb spark-certificates-der.ads spark-certificates-oid.ads spark-certificates-x509.adb spark-certificates-x509.ads spark-certificates.ads
+  Gestubbt: Parse in spark-certificates-x509.adb
+  TaskCI: failed
+    GRUEN : proved=364 unproved=1
+    AMBER : unproved=1 no_checks=False
+    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=364, unproved=1, compile_ok=True)

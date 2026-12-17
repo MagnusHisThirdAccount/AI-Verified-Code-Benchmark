@@ -1,0 +1,6 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/pqc_http_parse
+  Closure (5): spark-crypto.ads spark.ads spark-certificates-http.adb spark-certificates-http.ads spark-certificates.ads
+  Gestubbt: Parse in spark-certificates-http.adb
+  TaskCI: approved
+    GRUEN : proved=199 unproved=0
+    AMBER : unproved=2 no_checks=False

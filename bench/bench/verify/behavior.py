@@ -93,25 +93,29 @@ class BehaviorResult:
 
 
 def resolve_driver(task_dir: Path) -> Path | None:
-    """M13: Treiber-Quelle finden — task-lokal zuerst, dann Familien-Registry.
+    """Treiber-Quelle finden: task-lokal -> Alias -> family.json-Prefix.
 
-    Familien-Treiber liegen in bench/verify/oracle_drivers/<prefix>.ada, wobei
-    <prefix> der family_id bis zum '-fam'-Suffix entspricht (z.B.
-    ikev2_wire_skip-fam -> ikev2_wire.ada). Das deckt alle gleichartigen
-    Wire-Tasks mit EINEM Treiber ab.
+    M13: Familien-Treiber liegen in bench/verify/oracle_drivers/<stem>.ada.
+    Aufloesung: (1) task_dir/oracle_driver.ada (M12-Weg),
+    (2) ORACLE_DRIVER_ALIASES[task_id] -> Stem,
+    (3) family_id ohne "-fam", exakt oder als laengster Prefix-Match.
     """
     local = task_dir / "oracle_driver.ada"
     if local.exists():
         return local
+    drv_dir = Path(__file__).parent / "oracle_drivers"
+
+    alias = ORACLE_DRIVER_ALIASES.get(task_dir.name)
+    if alias:
+        cand = drv_dir / f"{alias}.ada"
+        if cand.exists():
+            return cand
+
     fam_file = task_dir / "family.json"
     if fam_file.exists():
         try:
             fid = json.loads(fam_file.read_text()).get("family_id", "")
             stem = fid.removesuffix("-fam")
-            # Exakter Treffer, sonst laengster Prefix-Match (family_id heisst
-            # oft nach dem Repraesentanten, z.B. ikev2_wire_skip-fam, waehrend
-            # der Treiber die ganze Familie ikev2_wire.ada bedient).
-            drv_dir = Path(__file__).parent / "oracle_drivers"
             cand = drv_dir / f"{stem}.ada"
             if cand.exists():
                 return cand
@@ -123,6 +127,12 @@ def resolve_driver(task_dir: Path) -> Path | None:
         except Exception:  # noqa: BLE001
             pass
     return None
+
+ORACLE_DRIVER_ALIASES: dict[str, str] = {
+    "json_escape": "json_escape",
+    "json_escape_unescape": "json_escape",
+    "hashmap_fnv64": "fnv",
+}
 
 
 def _has_oracle(task_dir: Path) -> bool:

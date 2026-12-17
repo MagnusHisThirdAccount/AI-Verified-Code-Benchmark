@@ -17,8 +17,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# 1) Umgebung
+# 1) Umgebung  —  set -a: alle danach gesetzten Variablen werden exportiert
+#    (secrets.sh ist Dual-Purpose: Shell-source UND Python-exec, daher darf
+#    sie selbst kein 'export' enthalten; siehe Root-Cause 15.12.)
+set -a
 [ -f env.sh ] && source env.sh
+set +a
 # 2) Prüfung
 if [ -z "${OPENROUTER_API_KEY:-}" ]; then
   echo "FEHLER: OPENROUTER_API_KEY ist nicht gesetzt." >&2

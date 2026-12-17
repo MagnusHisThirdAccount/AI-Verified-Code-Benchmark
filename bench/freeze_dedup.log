@@ -1,0 +1,14 @@
+  ✓ demo_arrays_real (ec3fd88a6ca7...)
+  ✓ hashmap_fnv64 (da44abc7cf33...)
+  ✓ hashmap_pool_get (db8b0eb933d7...)
+  ✓ ikev2_wire_skip (930980c09b08...)
+  ✓ json_escape (9b4e3177fbb7...)
+  ✓ json_lexer_next (a620250d25a4...)
+  ✓ json_numbers_format (d030e7201c27...)
+  ✓ json_writer_write (9548e700656d...)
+  ✓ matrix_https_content_length (dbea5f5f18a2...)
+  ✓ matrix_tls_skip (1265d6701acf...)
+  ✓ toy_increment (a8dda386e7ca...)
+
+Campaign 'upstream_dedup_v1' (Familien-Repraesentanten (1 pro Familie, M9-Dedup)) mit 11 Task(s) eingefroren.
+Toolchain: FSF 16.1.0

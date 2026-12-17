@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_sentinel",
+  "subject": "synthetic_basic",
+  "mode": "B",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_sentinel.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic][Mode B] Ersten Index des Maximums finden; Signatur in der ADS, Praezisierung und Beweisziel stehen in spec.md, der Agent muss die Prosa in Loop-Invarianten uebersetzen."
+}

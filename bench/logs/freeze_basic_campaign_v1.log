@@ -1,0 +1,12 @@
+  ✓ basic_absdiff (7663c95b91a6...)
+  ✓ basic_arrayfill (6bce05a52763...)
+  ✓ basic_clamp (9e1055f7d8ce...)
+  ✓ basic_inc (daf2666dd1a1...)
+  ✓ basic_maxof (554c70760ec7...)
+  ✓ basic_sentinel (467aec91346c...)
+  ✓ basic_sum_ghost (d1b225ba45b1...)
+  ✓ basic_swap (b29f86802ac2...)
+  ✓ basic_wrap_v2 (bab4f9d0aa75...)
+
+Campaign 'basic_campaign_v1' (Tier 1: Basic (KI-generierte Einfach-Aufgaben)) mit 9 Task(s) eingefroren.
+Toolchain: FSF 16.1.0

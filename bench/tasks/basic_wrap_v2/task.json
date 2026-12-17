@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_wrap_v2",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_wrap_v2.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Zaehler mit Wraparound: incrementiere modulo Modulus und signalisiere per Boolean, ob ein Wrap passiert ist. Randfall Modulus-1 -> 0 muss exakt in die Post-Condition passen."
+}

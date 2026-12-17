@@ -1,0 +1,6 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/pqc_http_path_is
+  Closure (5): spark-crypto.ads spark.ads spark-certificates-http.adb spark-certificates-http.ads spark-certificates.ads
+  Gestubbt: Path_Is in spark-certificates-http.adb
+  TaskCI: approved
+    GRUEN : proved=199 unproved=0
+    AMBER : unproved=1 no_checks=False

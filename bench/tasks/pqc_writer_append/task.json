@@ -1,0 +1,20 @@
+{
+  "task_id": "pqc_writer_append",
+  "subject": "pqc-composite-ca",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/pqc-composite-ca",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-certificates-audit-store.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "pqc_writer_append.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Append aus pqc-composite-ca/src/spark-certificates-audit-store.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

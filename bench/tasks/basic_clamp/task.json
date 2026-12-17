@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_clamp",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_clamp.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Clamp: bringe einen Integer-Wert in die Grenzen 0..100, Werte innerhalb des Bereichs bleiben unveraendert. Zwei IF-Zweige, Beweis von Randfaellen und Identitaet im Bereich."
+}

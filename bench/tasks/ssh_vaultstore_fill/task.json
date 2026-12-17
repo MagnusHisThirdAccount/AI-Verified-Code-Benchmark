@@ -1,0 +1,20 @@
+{
+  "task_id": "ssh_vaultstore_fill",
+  "subject": "ssh_server",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/ssh_server",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "ssh-session_vault-store.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "ssh_vaultstore_fill.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Fill aus ssh_server/src/ssh-session_vault-store.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

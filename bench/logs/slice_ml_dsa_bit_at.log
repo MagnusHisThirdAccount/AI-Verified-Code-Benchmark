@@ -1,0 +1,7 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/ml_dsa_bit_at
+  Closure (9): spark-crypto-ml_dsa-internal.adb spark-crypto-ml_dsa-internal.ads spark-crypto-ml_dsa.ads spark-crypto-random.adb spark-crypto-random.ads spark-crypto-sha3.adb spark-crypto-sha3.ads spark-crypto.ads spark.ads
+  Gestubbt: Bit_At in spark-crypto-ml_dsa-internal.adb
+  TaskCI: failed
+    GRUEN : proved=990 unproved=1
+    AMBER : unproved=1 no_checks=False
+    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=990, unproved=1, compile_ok=True)

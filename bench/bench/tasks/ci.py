@@ -24,6 +24,7 @@ from pathlib import Path
 
 from bench.verify import gnatprove as gp
 from bench.tasks.registry import TASKS_DIR, load_task, MANIFEST_NAME
+from bench.tasks.provecache import ws_fingerprint, get_cached_prove, store_prove
 
 
 @dataclass
@@ -59,8 +60,22 @@ def _copy_overlay(src: Path, ws: Path) -> None:
 
 
 def _prove(spec, ws: Path) -> "gp.ProveResult":
+    """M14: TaskCI-Laeufe laufen ueber den persistenten GNATprove-Cache.
+
+    Key = Workspace-Fingerprint (Inhalt NACH Overlay-Aufbau) + Level.
+    Erster Lauf beweist echt und schreibt in den Cache; alle identischen
+    Wiederholungen (Wiederholungs-AMBER nach Manifest-Update, Re-Verify,
+    Freeze-Vorpruefung) sind Cache-Hits. Das spart bei verify_all massiv:
+    die fuer ein einmal kalibriertes Task identischen Laeufe kosten ~0.
+    """
     lvl = getattr(spec, "prove_level", None) or 2
-    return gp.run_gnatprove(gpr=spec.gpr, workdir=ws, level=lvl)
+    key = ws_fingerprint(ws, lvl)
+    cached = get_cached_prove(key, lvl)
+    if cached is not None:
+        return cached
+    res = gp.run_gnatprove(gpr=spec.gpr, workdir=ws, level=lvl)
+    store_prove(key, lvl, res)
+    return res
 
 
 def verify_task(task_dir: Path) -> TaskCIReport:

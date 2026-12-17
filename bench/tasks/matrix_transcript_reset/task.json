@@ -1,0 +1,23 @@
+{
+  "task_id": "matrix_transcript_reset",
+  "subject": "matrix",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/matrix",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-network-tls-transcript.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "matrix_transcript_reset.gpr",
+  "expected_stub_vcs": [
+    "spark-crypto-sha2.adb",
+    "spark-network-tls-transcript.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Reset aus matrix/src/spark-network-tls-transcript.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

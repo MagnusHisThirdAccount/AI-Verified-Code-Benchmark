@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_maxof",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_maxof.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Max zweier Werte: das Ergebnis ist genau eines der beiden Eingabewerte und groesser-gleich beiden. Klassische Disjunktions-Post-Condition, loestbar mit einem einzigen IF."
+}

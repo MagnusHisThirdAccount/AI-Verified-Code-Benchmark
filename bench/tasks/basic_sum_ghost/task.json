@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_sum_ghost",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_sum_ghost.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Summe mit Ghost: fuehre Counter und den Ghost-Zaehler Total_Count synchron um +1 weiter. Zeigt den Spagat zwischen ausfuehrbarem Zustand und Ghost-State, der nur fuer den Beweis existiert."
+}

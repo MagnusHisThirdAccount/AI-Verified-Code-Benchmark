@@ -1,0 +1,20 @@
+{
+  "task_id": "crypto_mlkem_eta1",
+  "subject": "crypto-lib",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/crypto-lib",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-crypto-ml_kem.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "crypto_mlkem_eta1.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Eta_1 aus crypto-lib/src/spark-crypto-ml_kem.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

@@ -1,0 +1,8 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/hashmap_interners_include
+  Closure (7): spark.ads hash_maps.adb hash_maps.ads interners.adb interners.ads pools.adb pools.ads
+  Gestubbt: Include in interners.adb
+  TaskCI: failed
+    GRUEN : proved=0 unproved=0
+    AMBER : unproved=0 no_checks=False
+    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=0, unproved=0, compile_ok=False)
+    PROBLEM: AMBER fehlgeschlagen: Stub kompiliert nicht (vergessene Abhaengigkeit? kaputtes GPR?)

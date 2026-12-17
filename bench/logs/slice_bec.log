@@ -1,0 +1,6 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/matrix_hs_build_empty_certificate
+  Closure (9): spark-crypto.ads spark.ads spark-network-tls-handshake.adb spark-network-tls-handshake.ads spark-network-tls-types.ads spark-network-tls-wire.adb spark-network-tls-wire.ads spark-network-tls.ads spark-network.ads
+  Gestubbt: Build_Empty_Certificate in spark-network-tls-handshake.adb
+  TaskCI: approved
+    GRUEN : proved=814 unproved=0
+    AMBER : unproved=1 no_checks=False

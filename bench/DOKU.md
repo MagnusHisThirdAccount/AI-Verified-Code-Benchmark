@@ -1740,3 +1740,115 @@ gecacht, Haertung in beiden Wire-Familien aktiv. Offen: json_escape
 bereits? nein — mit matrix_tls.ada abgedeckt), hashmap-Familie (3,
 schwer), json writer/numbers (3, Einzel-Treiber), demo/toy (2, optional).
 Naechster sinnvoller Schritt: json_escape (niedrigster Aufwand, 2 Tasks).
+
+
+## Synthetische Basic-Aufgaben (16.12.2026)
+
+### Neuer Aufgabenset: basic_v1 (9 Tasks)
+
+Ziel: Testen, ob kleine Modelle (3B-Klasse, z.B. llama3.2:3b lokal) mit
+SPARK umgehen koennen. Alle Tasks sind neu erstellt (keine Upstream-
+Slices), sehr einfach gehalten, beweisbar auf GNATprove-Level 2. Sie
+sind in einer neuen Suite `basic_v1` registriert (NICHT in upstream_v3)
+und tragen im Manifest-Description das Praefix "[basic]".
+
+### Task-Liste
+
+| task_id | Mode | Kern-VC-Zahl (GREEN, Level 2) | Beschreibung |
+|---------|------|-------------------------------|--------------|
+| basic_inc | A | 3 (alle proved) | Inkrement mit Pre-Range |
+| basic_clamp | A | 1 | Clamp auf 0..100, zwei IF-Zweige |
+| basic_absdiff | A | 4 (3+1) | Abs-Differenz ueber Zweige |
+| basic_maxof | A | 2 | Max zweier Werte, Disjunktion |
+| basic_arrayfill | A | 9 | Array-Fill mit Muster + Loop-Invariant |
+| basic_sum_ghost | A | 5 | Counter + Ghost-Zaehler synchron |
+| basic_swap | A | 1 | Tausch zweier Variablen |
+| basic_wrap_v2 | A | 6 | Zaehler mit Wraparound |
+| basic_sentinel | B | 16 (11+3, mit Ghost-Helper) | Erster Index des Maximums, Prosa-Spec in spec.md |
+
+Alle 9 approved (verify-tasks: GRUEN sauber + AMBER Stub kompiliert mit
+erwarteten unproved VCs + ROT broken_solution faellt durch). VC-Zahlen
+aus gnatprove.out-Summary-Table (Stand 16.12.2026, Level 2, FSF 16.1.0).
+
+### Review-Protokoll (wurde probiert, wurde verworfen/gefixt)
+
+1.  Erster Entwurf mit `Global_Configuration_Pragmas` im GPR: GNATprove
+    16.1 (FSF) lehnt dieses Attribut ab. Fix: Projektformat von
+    matrix_tls_get_u16 uebernommen (Local_Configuration_Pragmas im
+    Compiler-Package, wie etablierte Tasks).
+2.  basic_arrayfill: Erste Version mit offenem Positive-Indexraum
+    (Cells array of Positive range <>) erzeugte Overflow-VCs auf
+    Data'First + I, die abhaengig vom Stack-Framing des Aufrufers sind
+    und von kleinen Modellen kaum selbststaendig losbar sind. Fix: fixes
+    1..Max_Size-Array, Len nur noch als Written-Length-Grenze.
+3.  basic_arrayfill: Loop-Invariant hatte zunaechst `1 .. I - 1` statt
+    `1 .. I`, wodurch die frisch geschriebene Zelle im Protokoll fehlt
+    und Post + Invarianten-Erhaltung unbeweisbar waren. Fix: Invariante
+    auf `1 .. I` erweitert. Lehre: Off-by-One in der Beweisstruktur,
+    nicht im Code.
+4.  basic_sentinel: Erste Post-Condition `Index_Of_First_Max in
+    Data'Range` fehlte der Data-Parameter (Syntaxfehler). Dann: generic
+    `Positive`-Returntyp liess den Beweis von `Result in Data'Range`
+    und `Data(Best)`-Indexchecks am Solver-Zeitlimit stranden. Fix:
+    schmaler `subtype Index_Type is Positive range 1 .. Block_Length`
+    als Return-/Variablentyp, dann beweist alles aus dem Typsystem
+    heraus.
+5.  Stubs von basic_arrayfill und basic_sentinel mussten nach Spec-
+    Anpassungen nachgezogen werden (Conformance-Fehler beim ersten
+    Re-Run), sonst"Stub kompiliert nicht"-Amber.
+
+### Mess-Protokoll-Nebenbefund
+
+GNATprove-Caching im `out/`-Verzeichnis verfaelscht Proben, wenn dieselbe
+Workspace-Instanz nacheinander Solution/Stub/Broken enth�lt (ein Loop
+mit allen drei kann den Broken-Lauf fälschlich grün melden). TaskCI
+selbst arbeitet korrekt (frische Workspaces pro Gate). Für eigene
+Manuellproben: immer frisches Tempverzeichnis nutzen.
+
+### Status
+
+- verify-tasks: 9/9 approved (Dup-Gate separat geprüft, kein Basic-Paar
+  über Threshold 0.7, maximaler Basic-Wert 0.509 basic_absdiff/basic_maxof).
+- Noch offen: Smoke-Run mit kleinem lokalem Modell (llama3.2:3b) — wartet
+  laut Absprache auf Review durch Magnus.
+
+## Drei Tier-Kampagnen (16.12.2026)
+
+### Motivation
+
+Aufteilung des Task-Pools in drei Schwierigkeits-/Kosten-Tiers:
+
+- **Tier 1 (Basic):** KI-generierte Einfach-Aufgaben (Suite `basic_v1`, 16.12.
+  09:25). GNATprove-Zeiten hier irrelevant — Ziel ist die Frage, ob kleine
+  Modelle (3B-Klasse) SPARK-Grundmechanik lösen können.
+- **Tier 2 (Medium):** Upstream-Slices mit gemessener GRÜN-Wallclock
+  10,4–47,4 s (`results/gruen_wallclock_2026-12-15.json`). Band 1–3 min ist
+  im aktuellen Pool leer — Tier 2 ist damit der komplette beweisbare
+  Upstream-Pool; Nachmessung von `pqc_writer_append`/`ssh_vault_fill_v2`
+  steht noch aus.
+- **Tier 3 (Heavy):** GNATprove-Optimierungs-Spielwiese, NICHT für
+  LM-Benchmarks. Kandidaten (aus iso-Messungen 15.12.): matrix_hs_build_
+  empty_cert (409 s, 814 VCs, sauber GRÜN), matrix_hs_build_enc_ext
+  (422 s, sauber GRÜN), pqc_ocsp_request_nonce (1510 s, 1 unproved),
+  cryptolib_mldsa_bit_at (362 s, 1 unproved). Diese müssen erst wieder
+  als Task-Verzeichnisse geschnitten werden (aus _removed rekonstruierbar
+  bzw. neu slicen), bewusst ohne den 120-s-Hardfilter.
+
+Wichtige Methodik-Notiz: GNATprove-Laufzeit misst Closure-Gewicht +
+Lemma-Batterien, NICHT die konzeptionelle Schwierigkeit für den Agenten.
+Laufzeit = Kosten pro Beweiszyklus; Schwierigkeit separat aus Run-
+Ergebnissen ableiten statt a priori.
+
+### Umsetzung
+
+- Campaign `basic_campaign_v1` — Tier 1, 9 basic-Tasks, freeze 16.12.,
+  alle 9 approved (verify-tasks: 9/9 APPROVED live geprüft vor Freeze),
+  Toolchain FSF 16.1.0. Log: `logs/freeze_basic_campaign_v1.log`.
+- Campaign `tier_medium_v1` — Tier 2, 13 Upstream-Tasks (ikev2_wire_put_u16,
+  ikev2_wire_get_bytes, json_escape, json_escape_unescape, json_lexer_next,
+  json_numbers_format, json_writer_write, matrix_https_content_length,
+  matrix_tls_get_u16, matrix_tls_put_u24, pqc_http_path_is,
+  pqc_writer_append, ssh_vault_fill_v2). Freeze läuft als Hintergrundprozess
+  (TaskCI live über alle 13, erwartet 15–40 min GNATprove).
+  Log: `logs/freeze_tier_medium_v1.log`.
+- Tier 3: Suite-Name reserviert: `tier_heavy_v1` (noch keine Tasks drin).

@@ -6,6 +6,6 @@ Audit des Behavior-Orakels (M13): jede Mutation ist ein plausibler, typischer Fe
 |---|---|---|---|---|
 | `advance_off_by_one` | ✅ killed | 191 | 1.0s | Zeile 1: oracle='fn=get_u16 v=141b pos=4 ok=1 tail=141b222930373e45' kand='fn=get_u16 v=14 |
 | `byte_order_swapped` | ✅ killed | 191 | 1.0s | Zeile 1: oracle='fn=get_u16 v=141b pos=4 ok=1 tail=141b222930373e45' kand='fn=get_u16 v=1b |
-| `guard_widened` | ✅ killed | 1 | 1.0s | Zeilenanzahl weicht ab: oracle=206 kand=4 |
+| `guard_widened` | ✅ killed | 2 | 1.0s | Zeile 5: oracle='fn=get_u16 v=0000 pos=64 ok=0 tail=141b222930373e45' kand='EXC fn=get_u16 |
 
 **Ergebnis: 3/3 killed.**

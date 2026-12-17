@@ -1,0 +1,7 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/matrix_transcript_replace_hrr
+  Closure (9): spark-crypto-sha2.adb spark-crypto-sha2.ads spark-crypto.ads spark.ads spark-network-tls-transcript.adb spark-network-tls-transcript.ads spark-network-tls-types.ads spark-network-tls.ads spark-network.ads
+  Gestubbt: Replace_With_HRR in spark-network-tls-transcript.adb
+  TaskCI: failed
+    GRUEN : proved=1861 unproved=3
+    AMBER : unproved=5 no_checks=False
+    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=1861, unproved=3, compile_ok=True)

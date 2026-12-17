@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,9 +14,10 @@ class RunConfig:
     max_tokens: int = 8192
     workspace_root: Path = Path("/tmp/bench_ws")
     gnatprove_level: int = 2
-    jobs: int = 4
+    jobs: int = min(16, (os.cpu_count() or 4))  # GNATprove -j (Worker-Prozesse)
     prover_endpoint: str = "local"    # "local" | "ssh://user@host" (M2)
     campaign_id: str = ""              # M5: Campaign-Kontext des Runs
+    skill: bool = False                # M15: ada-spark-SKILL.md in den Prompt?
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -29,6 +31,8 @@ class CycleRecord:
     wall_s: float
     llm_wall_s: float = 0.0             # Dauer des LLM-Calls in diesem Zyklus
     gnatprove_wall_s: float = 0.0       # Dauer des GNATprove-Laufs in diesem Zyklus
+    cache_hits: int = 0                 # M16: aus Cache übernommene Dateien
+    fresh_files: int = 0                # M16: frisch bewiesene Dateien
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
@@ -36,6 +40,9 @@ class CycleRecord:
     oracle: str | None = None          # Orakel-Status dieses Zyklus:
                                        #   None = kein Orakel/abhängig vom Gate
                                        #   "passed" | "mismatch" | "error"
+    oracle_feedback: str | None = None # M13-XI: Exaktes Orakel-Feedback, das
+                                       # in den naechsten Prompt floss (Mismatch-
+                                       # Details oder Fehlertext). persisted je Zyklus.
     error: str | None = None
     llm_output: str | None = None      # vollständige Modellantwort (Raw)
     unproved_list: list[str] = field(default_factory=list)  # GNATprove-Bewertung
@@ -54,6 +61,8 @@ class RunResult:
     finished_at: str = ""
     task_hash: str = ""                 # M4: Fingerprint des Task-Stands (Vergleichbarkeit)
     campaign_id: str = ""               # M5: Campaign, in deren Rahmen der Run lief
+    skill: bool = False                 # M15: ada-spark-SKILL.md aktiv?
+    temperature: float | None = None    # M15: effektive Temperatur des Runs
 
     @property
     def total_tokens(self) -> int:

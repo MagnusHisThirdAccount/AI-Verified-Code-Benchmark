@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_absdiff",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_absdiff.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Abs-Differenz: liefere abs(A-B) ueber zwei Zweige. Subtypen begrenzen die Arithmetik so, dass Range-Checks und Post-Condition leicht beweisbar bleiben."
+}

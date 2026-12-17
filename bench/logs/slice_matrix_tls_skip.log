@@ -1,0 +1,6 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/matrix_tls_skip
+  Closure (7): spark-crypto.ads spark.ads spark-network-tls-types.ads spark-network-tls-wire.adb spark-network-tls-wire.ads spark-network-tls.ads spark-network.ads
+  Gestubbt: Skip in spark-network-tls-wire.adb
+  TaskCI: approved
+    GRUEN : proved=168 unproved=0
+    AMBER : unproved=1 no_checks=False

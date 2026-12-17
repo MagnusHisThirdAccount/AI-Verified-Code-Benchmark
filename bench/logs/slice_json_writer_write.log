@@ -1,0 +1,6 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/json_writer_write
+  Closure (10): spark-json-documents.adb spark-json-documents.ads spark-json-escape.adb spark-json-escape.ads spark-json-numbers.adb spark-json-numbers.ads spark-json-writer.adb spark-json-writer.ads spark-json.ads spark.ads
+  Gestubbt: Write in spark-json-writer.adb
+  TaskCI: approved
+    GRUEN : proved=451 unproved=0
+    AMBER : unproved=1 no_checks=False

@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_arrayfill",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_arrayfill.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Array-Fill mit Muster: fuelle die ersten Len Elemente mit ihrem 1-basierten Index, Rest bleibt unberuehrt. Lerntyp: Loop-Invariant ueber die bereits geschriebenen Indizes."
+}

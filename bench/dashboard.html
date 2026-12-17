@@ -157,6 +157,20 @@
                 font-size:12px;width:56px;text-align:right;">
   <label for="max-cycles-input" class="dim mono"
          style="color:var(--dim);font-size:11px;margin-left:-4px;user-select:none;">Zyklen</label>
+  <input id="temperature-input" type="number" min="0" max="2" step="0.1" value="0.2"
+         title="Temperatur fuer die LLM-Calls (0.0-2.0, Default 0.2)"
+         style="margin-left:12px;background:var(--panel);color:var(--fg);
+                border:1px solid var(--line);border-radius:6px;padding:4px 8px;
+                font-size:12px;width:56px;text-align:right;">
+  <label for="temperature-input" class="dim mono"
+         style="color:var(--dim);font-size:11px;margin-left:-4px;user-select:none;">Temp</label>
+  <label for="skill-checkbox" class="mono"
+         style="color:var(--fg);font-size:12px;margin-left:12px;user-select:none;
+                display:inline-flex;align-items:center;gap:5px;cursor:pointer;"
+         title="ada-spark-SKILL.md aus Tobias' agentic-skills Repo in jeden System-Prompt injizieren">
+    <input id="skill-checkbox" type="checkbox" style="accent-color:var(--accent);cursor:pointer;">
+    Skill
+  </label>
   <div id="task-select-wrap" style="position:relative;"
        title="Benchmarks/Tasks für den nächsten Run (Mehrfachauswahl, wird als Queue abgearbeitet)">
     <button id="task-select-btn" onclick="toggleTaskDropdown(event)"
@@ -293,8 +307,8 @@
   <div class="panel" id="runs-panel" style="grid-column:span 2;">
     <h2>Run-Historie (results/)</h2>
     <table>
-      <thead><tr><th>Run</th><th>Task</th><th>Modell</th><th>Erfolg</th><th>Zyklen</th><th>Tokens</th><th>Zeit</th><th>LLM-Zeit</th><th>GNAT-Zeit</th><th>Kosten</th><th>Detail</th></tr></thead>
-      <tbody id="runs-body"><tr><td colspan="11" style="color:var(--dim)">Lädt…</td></tr></tbody>
+      <thead><tr><th>Run</th><th>Task</th><th>Modell</th><th>Erfolg</th><th>Zyklen</th><th title="ada-spark-SKILL.md aktiv?">Skill</th><th title="Temperatur der LLM-Calls">Temp</th><th>Tokens</th><th>Zeit</th><th>LLM-Zeit</th><th>GNAT-Zeit</th><th>Kosten</th><th>Detail</th></tr></thead>
+      <tbody id="runs-body"><tr><td colspan="13" style="color:var(--dim)">Lädt…</td></tr></tbody>
     </table>
   </div>
 
@@ -741,6 +755,14 @@ async function startBenchRun() {
     alert("Max-Zyklen muss eine ganze Zahl zwischen 1 und 99 sein (oder leer = Task-Standard).");
     return;
   }
+  // M15: Temperatur + Skill-Schalter aus dem Header
+  const tRaw = document.getElementById("temperature-input").value.trim();
+  let temperature = tRaw === "" ? null : parseFloat(tRaw);
+  if (tRaw !== "" && (Number.isNaN(temperature) || temperature < 0 || temperature > 2)) {
+    alert("Temperatur muss eine Zahl zwischen 0.0 und 2.0 sein (oder leer = Default 0.2).");
+    return;
+  }
+  const skill = document.getElementById("skill-checkbox").checked;
   const bad = taskIds.filter(id => !EXECUTABLE_TASKS.has(id));
   if (bad.length) {
     alert(`Nicht ausfuehrbar (ohne Harness): ${bad.join(", ")}\nAusfuehrbar: ${[...EXECUTABLE_TASKS].join(", ")}`);
@@ -766,7 +788,7 @@ async function startBenchRun() {
     }
   }
   const campLine = campaignId ? campaignId : "ohne (normaler Run)";
-  if (!confirm(`Benchmark-Run(s) starten?\n\nModell:      ${model}\nTasks:       ${taskIds.join(", ")}\nCampaign:    ${campLine}\nMax-Zyklen:  ${maxCycles ?? "Task-Standard"}\n\n(Kostet echte API-Tokens via OpenRouter.)`))
+  if (!confirm(`Benchmark-Run(s) starten?\n\nModell:      ${model}\nTasks:       ${taskIds.join(", ")}\nCampaign:    ${campLine}\nMax-Zyklen:  ${maxCycles ?? "Task-Standard"}\nTemperatur:  ${temperature ?? "0.2 (Default)"}\nSkill:       ${skill ? "AN (ada-spark SKILL.md)" : "aus"}\n\n(Kostet echte API-Tokens via OpenRouter.)`))
     return;
   btn.disabled = true;
   btn.textContent = "⏳ startet…";
@@ -774,8 +796,8 @@ async function startBenchRun() {
     // Mehrfach-Auswahl -> Queue; Einzel-Auswahl -> klassischer Sofort-Start
     const multi = taskIds.length > 1;
     const url = multi ? "/api/run/enqueue" : "/api/run/start";
-    const payload = multi ? {items: taskIds.map(id => ({task_id: id, model})), max_cycles: maxCycles, campaign_id: campaignId}
-                          : {task_id: taskIds[0], model, max_cycles: maxCycles, campaign_id: campaignId};
+    const payload = multi ? {items: taskIds.map(id => ({task_id: id, model})), max_cycles: maxCycles, campaign_id: campaignId, skill: skill, temperature: temperature}
+                          : {task_id: taskIds[0], model, max_cycles: maxCycles, campaign_id: campaignId, skill: skill, temperature: temperature};
     const r = await fetch(url, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -1213,15 +1235,23 @@ async function pollRuns() {
   let rows = await fetchJson("/api/runs");
   if (suiteFilter) rows = rows.filter(r => suiteFilter.has(r.task_id));
   const tb = document.getElementById("runs-body");
-  tb.innerHTML = rows.length ? "" : "<tr><td colspan='11' style='color:var(--dim)'>Keine Runs.</td></tr>";
+  tb.innerHTML = rows.length ? "" : "<tr><td colspan='13' style='color:var(--dim)'>Keine Runs.</td></tr>";
   for (const r of rows) {
     const tr = document.createElement("tr");
+    const skillBadge = r.skill
+      ? `<span style="background:var(--accent);color:#fff;border-radius:999px;font-size:10px;padding:1px 6px;font-weight:600;" title="ada-spark-SKILL.md aktiv">S</span>`
+      : `<span style="color:var(--dim);font-size:10px;" title="ohne Skill">–</span>`;
+    const tempTxt = (r.temperature !== null && r.temperature !== undefined)
+      ? r.temperature.toFixed(1)
+      : `<span style="color:var(--dim);" title="Legacy-Run vor M15">0.2*</span>`;
     tr.innerHTML = `
       <td class="mono">${r.run_id?.slice(0,22)||"?"}</td>
       <td>${r.task_id||"?"}</td>
       <td class="mono">${r.model||"?"}</td>
       <td>${r.success ? '<span class="ok">✓</span>' : `<span class="bad">✗</span> <span title="${String(r.reason||"").replace(/"/g,"&quot;").replace(/</g,"&lt;")}">${fmtReason(r.reason)}</span>`}</td>
       <td>${r.cycles}</td>
+      <td style="text-align:center;">${skillBadge}</td>
+      <td class="mono">${tempTxt}</td>
       <td>${r.tokens}</td>
       <td class="mono">${fmtDur(r.duration_s)}</td>
       <td class="mono">${fmtDur(r.llm_s)}</td>
@@ -1355,6 +1385,14 @@ function showCycle(c) {
     v.push(`⏱ Zeit: LLM ${(lw||0).toFixed(1)}s · GNATprove ${(gw||0).toFixed(1)}s`);
   if (c.tampered) v.push("⚠ TAMPLING in diesem Zyklus!");
   if (c.error) v.push("Fehler: " + c.error);
+  // M13-XI: Persistiertes Orakel-Feedback je Zyklus anzeigen
+  if (c.oracle === "mismatch" || c.oracle === "error") {
+    v.push("");
+    v.push("⊙ Orakel-Feedback (an nächstes Modell-Prompt gegangen):");
+    v.push(c.oracle_feedback || "(kein Feedback persistiert — Run vor M13-XI)");
+  } else if (c.oracle === "passed") {
+    v.push("⊙ Orakel bestanden");
+  }
   if (c.unproved_list && c.unproved_list.length) {
     v.push(""); v.push("Unproved Checks:");
     for (const u of c.unproved_list) v.push(u);

@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from bench.agent.openrouter_client import OpenRouterClient, extract_code_blocks
+from bench.agent.skill_loader import load_skill
 from bench.models.result import CycleRecord
 from bench.verify import gnatprove as gp
 
@@ -28,7 +29,7 @@ def checksum_violation(ws: Path, protected: dict[str, str]) -> str | None:
 
 
 def build_messages(task, files_content: dict[str, str], feedback: str | None,
-                   cycle: int) -> list[dict]:
+                   cycle: int, skill: bool = False) -> list[dict]:
     if task.mode == "A":
         prot = ", ".join(task.protected_files) if task.protected_files else "(keine)"
         desc = f"{task.description}\n\n" if task.description else ""
@@ -52,6 +53,13 @@ def build_messages(task, files_content: dict[str, str], feedback: str | None,
         "eingehalten werden und du darfst die geschuetzten Dateien "
         "(Spezifikationen) nicht aendern."
     )
+    # M15: ada-spark-Skill in den System-Prompt injizieren (alle Zyklen —
+    # build_messages baut den Kontext pro Zyklus neu, ohne Injektion waere
+    # der Skill ab Zyklus 2 verschwunden).
+    if skill:
+        skill_text = load_skill()
+        if skill_text:
+            sys_msg = sys_msg + "\n\n--- Skill: Ada/SPARK ---\n\n" + skill_text
     user_parts = [task_desc, "Aktueller Workspace:\n", ctx]
     if feedback:
         user_parts.append(
@@ -114,12 +122,14 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
     from datetime import datetime, timezone
 
     run = RunResult(
-        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{task.task_id}_{cfg.model.split('/')[-1]}",
+        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{task.task_id}_{cfg.model.split('/')[-1]}_s{'1' if getattr(cfg, 'skill', False) else '0'}_t{getattr(cfg, 'temperature', 0.2):.2f}",
         task_id=task.task_id,
         model=cfg.model,
         started_at=datetime.now(timezone.utc).isoformat(),
         task_hash=getattr(task, "task_hash", "") or "",
         campaign_id=getattr(cfg, "campaign_id", "") or "",
+        skill=getattr(cfg, "skill", False),
+        temperature=cfg.temperature,
     )
 
     ws = Path(cfg.workspace_root) / run.run_id
@@ -153,7 +163,8 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
         rec = CycleRecord(cycle=cycle, open_vcs=0, proved_vcs=0, wall_s=0.0)
 
         if client is not None:
-            msgs = build_messages(task, files_content, feedback, cycle)
+            msgs = build_messages(task, files_content, feedback, cycle,
+                                  skill=getattr(cfg, "skill", False))
             db.record_prompts(run, cycle, msgs)
             _publish_state(run, task, "llm_call")
             t0 = time.perf_counter()
@@ -194,14 +205,30 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                     f"VERBOTEN: Du hast versucht, die geschuetzte Datei "
                     f"{tamper} zu aendern. Das ist nicht erlaubt."
                 )
-        # GNATprove (Feingate)
+        # GNATprove (Feingate) — M16: per-File-Cache, unveränderte Dateien
+        # werden aus results/inc_cache/<task_id>/ übernommen (nur PROVED-
+        # Ergebnisse werden persistiert, Kompilefehler brechen pro File ab).
         _publish_state(run, task, "gnatprove")
         t_gp0 = time.perf_counter()
         _lvl = getattr(task, "prove_level", None) or cfg.gnatprove_level
-        result = gp.run_gnatprove(
-            ws, gpr=task.gpr, level=_lvl, jobs=cfg.jobs
-        )
+        try:
+            from bench.tasks.inccache import (
+                prove_ws_incremental, set_target,
+            )
+            set_target(task.task_id)
+            result, inc_stats = prove_ws_incremental(
+                ws, gpr=task.gpr, level=_lvl, jobs=cfg.jobs
+            )
+            rec.cache_hits = inc_stats["cache_hits"]
+            rec.fresh_files = inc_stats["fresh_files"]
+        except Exception:  # fallback: klassischer Voll-Lauf, kein Cache
+            result = gp.run_gnatprove(ws, gpr=task.gpr, level=_lvl,
+                                      jobs=cfg.jobs)
+            inc_stats = None
+            rec.cache_hits = 0
+            rec.fresh_files = 0
         rec.gnatprove_wall_s = time.perf_counter() - t_gp0
+        rec.wall_s = result.duration_s  # M16: nur frische Beweisarbeit (Hits = 0 s)
         rec.open_vcs = result.open_vcs
         rec.proved_vcs = result.proved
         rec.wall_s = result.duration_s
@@ -235,11 +262,12 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                     # max_cycles, falls der Crash wiederholt auftritt.
                     run.success = False
                     rec.oracle = "error"
+                    feedback = f"ORACLE-FEHLER: {run.reason}"
+                    rec.oracle_feedback = feedback  # M13-XI: Feedback persistieren
                     run.cycles[-1] = rec
                     db.record_cycle(run, rec)  # Zyklus-Update persistieren
                     _publish_state(run, task, "gate",
                                    extra={"unproved_list": [run.reason]})
-                    feedback = f"ORACLE-FEHLER: {run.reason}"
                     continue
                 if not behave.passed:
                     # M11: Mismatch ist kein Abbruch mehr, sondern ein
@@ -249,8 +277,6 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                     run.success = False
                     run.reason = "behave_mismatch"
                     rec.oracle = "mismatch"
-                    run.cycles[-1] = rec
-                    db.record_cycle(run, rec)  # Zyklus-Update persistieren
                     if behave.mismatch:
                         feedback = ("ORACLE-MISMATCH: Verhalten weicht von der "
                                     "Musterloesung ab: " +
@@ -258,11 +284,15 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
                                     " Ueberarbeite die Implementierung.")
                     else:
                         feedback = f"ORACLE-FEHLER: {behave.error}"
+                    rec.oracle_feedback = feedback  # M13-XI: Feedback persistieren
+                    run.cycles[-1] = rec
+                    db.record_cycle(run, rec)  # Zyklus-Update persistieren
                     _publish_state(run, task, "gate",
                                    extra={"unproved_list": [feedback]})
                     continue
                 # Orakel bestanden: Zyklus erfolgreich markieren
                 rec.oracle = "passed"
+                rec.oracle_feedback = None  # M13-XI: kein Feedback beim Erfolg
                 run.cycles[-1] = rec
                 db.record_cycle(run, rec)  # Zyklus-Update persistieren
             run.success = True

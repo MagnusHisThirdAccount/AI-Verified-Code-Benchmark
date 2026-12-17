@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_inc",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_inc.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Increment: erhoehe einen Zaehler um exakt 1. Der Precondition stellt die Range sicher, eine einzige Additionszeile loest die Aufgabe; AoRTE und Post-Contract muessen beweisbar sein."
+}

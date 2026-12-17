@@ -1,0 +1,18 @@
+{
+  "task_id": "basic_swap",
+  "subject": "synthetic_basic",
+  "mode": "A",
+  "repo_url": "synthetic://basic_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "basic_swap.gpr",
+  "expected_stub_vcs": [
+    "basic.ads"
+  ],
+  "suites": [
+    "basic_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[basic] Swap zweier Variablen: tausche A und B provably. Prueft Basisverstaendnis von 'Old-Referenzen; Loesung per Hilfsvariable oder Ada-Swap-Statement."
+}

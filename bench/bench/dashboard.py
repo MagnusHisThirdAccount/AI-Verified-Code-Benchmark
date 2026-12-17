@@ -83,6 +83,8 @@ def _auth_ok(header: str) -> bool:
 
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
+    if request.url.path.startswith("/stats"):
+        return await call_next(request)
     if not (_DASH_USER and _DASH_PASS_RECORD) or _auth_ok(
         request.headers.get("authorization", "")
     ):
@@ -103,6 +105,7 @@ _FALLBACK_MODELS = [
     {"id": "meta-llama/llama-3.1-70b-instruct", "name": "Meta: Llama 3.1 70B"},
     {"id": "mistralai/mistral-small-3.1-24b-instruct", "name": "Mistral: Small 3.1"},
 ]
+
 
 
 @app.get("/api/models")
@@ -129,6 +132,16 @@ def index() -> HTMLResponse:
     if TEMPLATE.exists():
         return HTMLResponse(TEMPLATE.read_text())
     raise HTTPException(404, "dashboard.html fehlt")
+
+@app.get("/stats", response_class=HTMLResponse)
+def stats_page() -> HTMLResponse:
+    """M13-X: Statisch generierte Benchmark-Statistik (bench/stats_site.py)."""
+    f = ROOT / "results" / "stats.html"
+    if f.exists():
+        return HTMLResponse(f.read_text(encoding="utf-8"))
+    raise HTTPException(404, "stats.html fehlt - erst bench/stats_site.py ausfuehren")
+
+
 
 
 @app.get("/api/state")
@@ -275,9 +288,12 @@ def _queue_worker_loop() -> None:
         model = item.get("model")
         max_cycles = item.get("max_cycles")
         campaign_id = item.get("campaign_id") or ""
+        skill = item.get("skill")
+        temperature = item.get("temperature")
         try:
             _run_benchmark(task_id, model, max_cycles=max_cycles,
-                           campaign_id=campaign_id)
+                           campaign_id=campaign_id,
+                           skill=skill, temperature=temperature)
         except Exception as e:  # Run scheitert -> Ergebnis sichtbar machen + state
             _write_failed_result(task_id, model, e)
             try:
@@ -322,8 +338,25 @@ def _extract_max_cycles(body: dict) -> int | None:
     return mc
 
 
+def _extract_skill_temperature(body: dict) -> tuple[bool, float | None]:
+    """M15: skill (bool, Default False) + temperature (0.0-2.0, Default 0.2)."""
+    skill = bool(body.get("skill", False))
+    temp_raw = body.get("temperature")
+    temperature: float | None = None  # None = RunConfig-Default (0.2)
+    if temp_raw is not None and (not isinstance(temp_raw, str) or temp_raw.strip()):
+        try:
+            temperature = float(temp_raw)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "temperature muss eine Zahl sein")
+        if not 0.0 <= temperature <= 2.0:
+            raise HTTPException(400, "temperature muss zwischen 0.0 und 2.0 liegen")
+    return skill, temperature
+
+
 def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
-                   campaign_id: str = "") -> None:
+                   campaign_id: str = "",
+                   skill: bool | None = None,
+                   temperature: float | None = None) -> None:
     """Laeuft im Hintergrund-Thread: echter Agent-Loop mit GNATprove."""
     import os
     from bench.agent.loop import run_loop
@@ -348,8 +381,9 @@ def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
     cfg = RunConfig(
         model=model,
         workspace_root=_Path("/tmp/bench_ws"),
-        temperature=0.2,
+        temperature=0.2 if temperature is None else temperature,
         max_tokens=8192,
+        skill=bool(skill),
     )
     if campaign_id:
         cfg.campaign_id = campaign_id  # run_loop uebernimmt es in RunResult
@@ -422,15 +456,18 @@ def run_start(body: dict) -> dict:
         raise HTTPException(400,
             f"Task '{task_id}' ist nicht ausfuehrbar. "
             f"Verfuegbar: {', '.join(sorted(_TASK_BUILDERS))}")
+    skill, temperature = _extract_skill_temperature(body)
     camp = _validate_campaign(body, [task_id]) if body.get("campaign_id") else {"campaign_id": ""}
     return _start_or_enqueue(task_id, model,
-                             _extract_max_cycles(body), camp["campaign_id"])
+                             _extract_max_cycles(body), camp["campaign_id"],
+                             skill=skill, temperature=temperature)
 
 
 @app.post("/api/run/enqueue")
 def run_enqueue(body: dict) -> dict:
     """Haengt mehrere Runs an die Queue an: {items: [{task_id, model}, ...]}."""
     max_cycles = _extract_max_cycles(body)
+    skill, temperature = _extract_skill_temperature(body)
     items = body.get("items") or []
     if not isinstance(items, list) or not items:
         raise HTTPException(400, "items (Liste) noetig")
@@ -452,6 +489,8 @@ def run_enqueue(body: dict) -> dict:
             body, [c["task_id"] for c in clean])
     for c in clean:
         c["campaign_id"] = camp["campaign_id"]
+        c["skill"] = skill
+        c["temperature"] = temperature
     queue_len = _enqueue_runs(clean)
     with _QUEUE_LOCK:
         q = [dict(i) for i in _QUEUE]
@@ -476,7 +515,9 @@ def run_queue_clear() -> dict:
 
 def _start_or_enqueue(task_id: str, model: str,
                       max_cycles: int | None = None,
-                      campaign_id: str = "") -> dict:
+                      campaign_id: str = "",
+                      skill: bool = False,
+                      temperature: float | None = None) -> dict:
     """Sofort-Start wenn frei, sonst ans Ende der Queue anhaengen."""
     with _RUN_STATE_LOCK:
         with _QUEUE_LOCK:
@@ -485,7 +526,8 @@ def _start_or_enqueue(task_id: str, model: str,
         if st.get("running") or busy:
             _enqueue_runs([{"task_id": task_id, "model": model,
                             "max_cycles": max_cycles,
-                            "campaign_id": campaign_id}])
+                            "campaign_id": campaign_id,
+                            "skill": skill, "temperature": temperature}])
             return {"started": False, "queued": True, "task_id": task_id,
                     "model": model, "queue_len": len(_QUEUE)}
         # Lock sofort setzen (state 'starting'), damit kein Doppelstart moeglich
@@ -494,16 +536,18 @@ def _start_or_enqueue(task_id: str, model: str,
                 "phase": "starting", "task_id": task_id, "model": model,
                 "cycle": 0, "success": False, "reason": "",
                 "campaign_id": campaign_id,
+                "skill": skill, "temperature": temperature,
                 "updated_at": __import__("datetime").datetime.now(
                     __import__("datetime").timezone.utc).isoformat()}))
         except OSError:
             pass
     t = threading.Thread(
-        target=_run_benchmark, args=(task_id, model, max_cycles, campaign_id),
+        target=_run_benchmark,
+        args=(task_id, model, max_cycles, campaign_id, skill, temperature),
         daemon=True, name=f"bench-{task_id}")
     t.start()
     return {"started": True, "task_id": task_id, "model": model,
-            "campaign_id": campaign_id}
+            "campaign_id": campaign_id, "skill": skill}
 
 
 @app.post("/api/run/stop")
@@ -612,6 +656,8 @@ def runs() -> list[dict]:
                     "model": d.get("model"),
                     "success": d.get("success"),
                     "reason": d.get("reason"),
+                    "skill": d.get("skill"),
+                    "temperature": d.get("temperature"),
                     "cycles": len(d.get("cycles", [])),
                     "tokens": sum(
                         c.get("tokens_in", 0) + c.get("tokens_out", 0)
@@ -695,6 +741,7 @@ def run_cycles(run_file: str) -> list[dict]:
                 "tokens_out": c.get("tokens_out"),
                 "tampered": c.get("tampered"),
                 "oracle": c.get("oracle"),
+                "oracle_feedback": c.get("oracle_feedback"),
                 "error": c.get("error"),
                 "llm_output": c.get("llm_output"),
                 "unproved_list": c.get("unproved_list"),

@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS cycles (
     llm_output  TEXT,
     unproved_list TEXT,
     llm_wall_s  REAL DEFAULT 0,
-    gnatprove_wall_s REAL DEFAULT 0
+    gnatprove_wall_s REAL DEFAULT 0,
+    cache_hits  INTEGER DEFAULT 0,
+    fresh_files INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_cycles_run ON cycles(run_id);
 CREATE INDEX IF NOT EXISTS idx_runs_task ON runs(task_id);
@@ -126,6 +128,13 @@ def init_db() -> None:
         # Diagramm sieht, WARUM ein proof-gruener Zyklus weitergelaufen ist.
         if "oracle" not in cols:
             con.execute("ALTER TABLE cycles ADD COLUMN oracle TEXT")
+        if "oracle_feedback" not in cols:
+            con.execute("ALTER TABLE cycles ADD COLUMN oracle_feedback TEXT")
+        # M16: Incremental-Cache-Kennzahlen pro Zyklus
+        if "cache_hits" not in cols:
+            con.execute("ALTER TABLE cycles ADD COLUMN cache_hits INTEGER DEFAULT 0")
+        if "fresh_files" not in cols:
+            con.execute("ALTER TABLE cycles ADD COLUMN fresh_files INTEGER DEFAULT 0")
         # M11: Zyklus wird pro Run genau einmal gefuehrt (Upsert-Ziel).
         # Der Agent-Loop persistiert einen Zyklus zweimal (nach GNATprove,
         # nach Orakel) — der Unique-Index + ON CONFLICT machen das zum Update.
@@ -138,6 +147,12 @@ def init_db() -> None:
         # M5: campaign_id in runs nachziehen (Zuordnung zum eingefrorenen Satz)
         if "campaign_id" not in run_cols:
             con.execute("ALTER TABLE runs ADD COLUMN campaign_id TEXT DEFAULT ''")
+        # M15: skill/temperature in runs nachziehen (Experiment-Auswertung:
+        # bringt die SKILL.md was, bei welcher Temperatur?)
+        if "skill" not in run_cols:
+            con.execute("ALTER TABLE runs ADD COLUMN skill INTEGER NOT NULL DEFAULT 0")
+        if "temperature" not in run_cols:
+            con.execute("ALTER TABLE runs ADD COLUMN temperature REAL")
 
 
 def register_task(task) -> None:
@@ -263,14 +278,18 @@ def benchmark_overview() -> list[dict]:
 def start_run(run) -> None:
     th = getattr(run, "task_hash", "") or ""
     cid = getattr(run, "campaign_id", "") or ""
+    # M15: skill/temperature mitschreiben (None = alter Code ohne M15)
+    sk = getattr(run, "skill", None)
+    tp = getattr(run, "temperature", None)
     try:
         with _conn() as con:
             con.execute(
                 """INSERT OR REPLACE INTO runs
-                   (run_id, task_id, model, success, reason, started_at, workspace, task_hash, campaign_id)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                   (run_id, task_id, model, success, reason, started_at, workspace, task_hash, campaign_id, skill, temperature)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (run.run_id, run.task_id, run.model, 0, "",
-                 run.started_at, str(run.workspace) if run.workspace else None, th, cid),
+                 run.started_at, str(run.workspace) if run.workspace else None, th, cid,
+                 1 if sk else 0 if sk is not None else None, tp),
             )
     except sqlite3.Error:
         pass
@@ -351,8 +370,8 @@ def record_cycle(run, rec) -> None:
                    (run_id, cycle, open_vcs, proved_vcs, wall_s,
                     tokens_in, tokens_out, cost_usd, tampered, error,
                     llm_output, unproved_list, llm_wall_s, gnatprove_wall_s,
-                    oracle)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    oracle, oracle_feedback, cache_hits, fresh_files)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(run_id, cycle) DO UPDATE SET
                      open_vcs=excluded.open_vcs, proved_vcs=excluded.proved_vcs,
                      wall_s=excluded.wall_s, cost_usd=excluded.cost_usd,
@@ -360,14 +379,18 @@ def record_cycle(run, rec) -> None:
                      llm_output=excluded.llm_output,
                      unproved_list=excluded.unproved_list,
                      gnatprove_wall_s=excluded.gnatprove_wall_s,
-                     oracle=excluded.oracle""",
+                     oracle=excluded.oracle,
+                     oracle_feedback=excluded.oracle_feedback,
+                     cache_hits=excluded.cache_hits,
+                     fresh_files=excluded.fresh_files""",
                 (run.run_id, rec.cycle, rec.open_vcs, rec.proved_vcs, rec.wall_s,
                  rec.tokens_in, rec.tokens_out, rec.cost_usd,
                  1 if rec.tampered else 0, rec.error,
                  rec.llm_output,
                  json.dumps(rec.unproved_list, ensure_ascii=False)
                  if rec.unproved_list else None,
-                 rec.llm_wall_s, rec.gnatprove_wall_s, rec.oracle),
+                 rec.llm_wall_s, rec.gnatprove_wall_s, rec.oracle,
+                 rec.oracle_feedback, rec.cache_hits, rec.fresh_files),
             )
     except sqlite3.Error:
         pass
