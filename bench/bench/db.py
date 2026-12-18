@@ -485,3 +485,139 @@ def task_overview() -> list[dict]:
 
 
 init_db()
+
+
+# ---------------------------------------------------------------------------
+# Campaign-Auswertung: Modell-Vergleich pro Campaign (18.12.2026)
+# ---------------------------------------------------------------------------
+
+def campaign_model_scores(campaign_id: str) -> list[dict]:
+    """Modell-Vergleich innerhalb einer Campaign.
+
+    Fuer jedes Modell: wie viele der eingefrorenen Campaign-Tasks hat es
+    geloest (success=1)? Gezaehlt wird PRO TASK der BESTE Run (mehrere Runs
+    auf demselben Task zaehlen nicht mehrfach). Zusaetzlich: Versuche, Kosten,
+    Token, beste Zyklenzahl.
+
+    Rueckgabe (sortiert nach tasks_ok absteigend, dann Modellname):
+        [{model, tasks_total, tasks_ok, tasks_tried, attempts, runs_ok,
+          cost_usd, tokens_in, tokens_out, best_cycles}]
+    """
+    try:
+        with _conn() as con:
+            total = con.execute(
+                "SELECT COUNT(*) FROM campaign_tasks WHERE campaign_id=?",
+                (campaign_id,)).fetchone()[0]
+            rows = con.execute(
+                """
+                SELECT r.model                                        AS model,
+                       COUNT(DISTINCT r.task_id)                       AS tasks_tried,
+                       COUNT(DISTINCT CASE WHEN r.success=1
+                                           THEN r.task_id END)         AS tasks_ok,
+                       COUNT(*)                                        AS attempts,
+                       SUM(CASE WHEN r.success=1 THEN 1 ELSE 0 END)   AS runs_ok,
+                       MIN(CASE WHEN r.success=1 THEN
+                             (SELECT COUNT(*) FROM cycles c
+                              WHERE c.run_id = r.run_id) END)          AS best_cycles
+                FROM runs r
+                WHERE r.campaign_id = ?
+                GROUP BY r.model
+                """, (campaign_id,)).fetchall()
+            # Kosten/Token aus cycles je Modell (nur Campaign-Runs)
+            cost_rows = con.execute(
+                """
+                SELECT r.model                                    AS model,
+                       COALESCE(SUM(c.cost_usd), 0)               AS cost_usd,
+                       COALESCE(SUM(c.tokens_in), 0)              AS tokens_in,
+                       COALESCE(SUM(c.tokens_out), 0)             AS tokens_out
+                FROM runs r
+                LEFT JOIN cycles c ON c.run_id = r.run_id
+                WHERE r.campaign_id = ?
+                GROUP BY r.model
+                """, (campaign_id,)).fetchall()
+        costs = {x["model"]: dict(x) for x in cost_rows}
+        out = []
+        for r in rows:
+            co = costs.get(r["model"], {})
+            out.append({
+                "model": r["model"],
+                "tasks_total": total,
+                "tasks_ok": r["tasks_ok"] or 0,
+                "tasks_tried": r["tasks_tried"] or 0,
+                "attempts": r["attempts"] or 0,
+                "runs_ok": r["runs_ok"] or 0,
+                "cost_usd": round(float(co.get("cost_usd") or 0), 4),
+                "tokens_in": int(co.get("tokens_in") or 0),
+                "tokens_out": int(co.get("tokens_out") or 0),
+                "best_cycles": r["best_cycles"],
+            })
+        out.sort(key=lambda x: (-x["tasks_ok"], x["model"]))
+        return out
+    except sqlite3.Error:
+        return []
+
+
+def campaign_matrix(campaign_id: str) -> dict:
+    """Task x Modell - Matrix fuer eine Campaign.
+
+    Liefert Zeilen = eingefrorene Campaign-Tasks (in Campaign-Reihenfolge),
+    Spalten = Modelle, die in der Campaign mindestens einen Run haben.
+
+    Zelle pro (task, model): {runs, ok, best_cycles, best_cost}
+      - ok = 1 wenn mindestens ein Run auf dem Task success=1 hatte
+      - best_cycles = Zyklen des kuerzesten erfolgreichen Runs (None sonst)
+      - best_cost   = Kosten des erfolgreichsten (ersten ok-)Runs, sonst
+                      Summe der Run-Kosten (spielendes Modell soll sichtbar sein)
+
+    Rueckgabe:
+        {campaign_id, models: [..], tasks: [..],
+         rows: {task_id: {model: cell}}, totals: {model: {...}}}
+    """
+    try:
+        with _conn() as con:
+            tasks = [r["task_id"] for r in con.execute(
+                "SELECT task_id FROM campaign_tasks WHERE campaign_id=? "
+                "ORDER BY task_id", (campaign_id,)).fetchall()]
+            runs = con.execute(
+                """
+                SELECT r.run_id, r.task_id, r.model, r.success,
+                       (SELECT COUNT(*) FROM cycles c WHERE c.run_id=r.run_id) AS n_cyc,
+                       (SELECT COALESCE(SUM(c.cost_usd),0) FROM cycles c
+                        WHERE c.run_id=r.run_id) AS cost
+                FROM runs r
+                WHERE r.campaign_id = ?
+                """, (campaign_id,)).fetchall()
+        models = sorted({x["model"] for x in runs})
+        cells: dict[str, dict[str, dict]] = {t: {} for t in tasks}
+        for x in runs:
+            tid, mod = x["task_id"], x["model"]
+            if tid not in cells:
+                continue
+            c = cells[tid].setdefault(mod, {
+                "runs": 0, "ok": 0, "best_cycles": None, "best_cost": 0.0,
+                "cost": 0.0,
+            })
+            c["runs"] += 1
+            c["cost"] += float(x["cost"] or 0)
+            if x["success"]:
+                c["ok"] = 1
+                if c["best_cycles"] is None or x["n_cyc"] < c["best_cycles"]:
+                    c["best_cycles"] = x["n_cyc"]
+                    c["best_cost"] = float(x["cost"] or 0)
+        for tid in cells:
+            for m in cells[tid].values():
+                m["best_cost"] = round(m["best_cost"], 4)
+                m["cost"] = round(m["cost"], 4)
+        totals: dict[str, dict] = {}
+        for mod in models:
+            done = sum(1 for t in tasks if cells[t].get(mod, {}).get("ok"))
+            tried = sum(1 for t in tasks if mod in cells[t])
+            runs_n = sum(cells[t][mod]["runs"] for t in tasks if mod in cells[t])
+            cost = sum(cells[t][mod]["cost"] for t in tasks if mod in cells[t])
+            totals[mod] = {"tasks_ok": done, "tasks_tried": tried,
+                           "attempts": runs_n, "cost_usd": round(cost, 4)}
+        return {"campaign_id": campaign_id, "models": models, "tasks": tasks,
+                "rows": cells, "totals": totals}
+    except sqlite3.Error:
+        return {"campaign_id": campaign_id, "models": [], "tasks": [],
+                "rows": {}, "totals": {}}

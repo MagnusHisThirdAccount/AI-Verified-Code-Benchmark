@@ -426,6 +426,13 @@ def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
     run_loop(task, cfg, client)
 
 
+@app.get("/api/campaign-scores/{campaign_id}")
+def campaign_scores(campaign_id: str) -> dict:
+    """Task x Modell - Matrix einer Campaign (Dashboard-Panel)."""
+    from bench import db
+    return db.campaign_matrix(campaign_id)
+
+
 @app.get("/api/campaigns")
 def campaigns() -> list[dict]:
     """Alle Campaigns; mit current_hash = aktueller Stand aus der Registry,

@@ -133,6 +133,30 @@ def _cmd_campaigns(args) -> int:
     return 0
 
 
+def _cmd_campaign_scores(args) -> int:
+    """Modell-Vergleich pro Campaign: tasks_ok / tasks_total etc."""
+    from bench import db
+    camps = db.campaign_overview()
+    ids = [args.campaign_id] if args.campaign_id else [c["campaign_id"] for c in camps]
+    found = False
+    for cid in ids:
+        scores = db.campaign_model_scores(cid)
+        if not scores:
+            continue
+        found = True
+        total = scores[0]["tasks_total"]
+        print(f"\n{cid}  ({total} Tasks)")
+        print(f"{'model':40s} {'ok/total':>9s} {'tried':>6s} {'runs':>5s} {'ok':>4s} {'cycles':>6s} {'cost':>8s}")
+        for s in scores:
+            print(f"{s['model']:40s} {s['tasks_ok']:>3d}/{total:<3d} {s['tasks_tried']:>6d} "
+                  f"{s['attempts']:>5d} {s['runs_ok']:>4d} "
+                  f"{(str(s['best_cycles']) if s['best_cycles'] is not None else '-'):>6s} "
+                  f"{s['cost_usd']:>7.4f}$")
+    if not found:
+        print("(keine Campaign mit Runs)")
+    return 0
+
+
 def _cmd_scan(args) -> int:
     from pathlib import Path
     from bench.tasks.scan_upstream import scan_upstream, rank, write_report, REPO_DEFAULT
@@ -226,6 +250,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_camp = sub.add_parser("campaigns", help="eingefrorene Campaigns anzeigen")
     p_camp.set_defaults(func=_cmd_campaigns)
+
+    p_cs = sub.add_parser(
+        "campaign-scores",
+        help="Modell-Vergleich pro Campaign (tasks_ok/total, Kosten, Zyklen)")
+    p_cs.add_argument("campaign_id", nargs="?", default=None,
+                      help="Campaign-ID (Default: alle)")
+    p_cs.set_defaults(func=_cmd_campaign_scores)
 
     p_scan = sub.add_parser(
         "scan-upstream",

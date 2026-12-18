@@ -304,6 +304,13 @@
     </table>
   </div>
 
+  <div class="panel" id="campaign-scores-panel" style="grid-column:span 2;">
+    <h2>Campaign-Vergleich: Task × Modell</h2>
+    <div id="campaign-scores-body" style="color:var(--dim);font-size:13px;">
+      Campaign oben auswählen (Campaign-Select im Kopf) → Matrix erscheint hier.
+    </div>
+  </div>
+
   <div class="panel" id="runs-panel" style="grid-column:span 2;">
     <h2>Run-Historie (results/)</h2>
     <table>
@@ -459,6 +466,74 @@ let _suitesCache = [];
 // ===== Campaign-Auswahl (M5): eingefrorene Task-Saetze fuer vergleichbare Runs =====
 let CAMPAIGNS = [];      // /api/campaigns
 let _campaignTasksCache = {};  // campaign_id -> [task_id] mit drift Flag
+
+// ===== Campaign-Matrix: Task x Modell (eingefrorener Satz) =====
+function _shortModel(m) {
+  return String(m || "").split("/").pop();
+}
+
+async function renderCampaignScores(cid) {
+  const box = document.getElementById("campaign-scores-body");
+  if (!box) return;
+  if (!cid) {
+    box.innerHTML = '<span style="color:var(--dim);font-size:13px;">'
+      + "Campaign oben auswählen → Matrix Task × Modell erscheint hier.</span>";
+    return;
+  }
+  let m;
+  try {
+    m = await fetchJson("/api/campaign-scores/" + encodeURIComponent(cid));
+  } catch (e) {
+    box.innerHTML = '<span class="bad">Matrix konnte nicht geladen werden.</span>';
+    return;
+  }
+  if (!m.models || !m.models.length) {
+    box.innerHTML = '<span style="color:var(--dim);font-size:13px;">'
+      + "Noch keine Runs in dieser Campaign – Matrix leer.</span>";
+    return;
+  }
+  // Zelle: ✓ (Zyklen) / ✗ / ·
+  const cellHtml = (c) => {
+    if (!c) return '<span style="color:var(--dim)">·</span>';
+    if (c.ok) {
+      const cyc = c.best_cycles !== null ? ` (${c.best_cycles}Z)` : "";
+      const cost = c.best_cost ? ` $${c.best_cost.toFixed(2)}` : "";
+      return `<span class="ok" title="${c.runs} Run(s), ${c.cost.toFixed(2)} \$">✓${cyc}${cost}</span>`;
+    }
+    return `<span class="bad" title="${c.runs} Run(s), ${c.cost.toFixed(2)} \$">✗</span>`;
+  };
+
+  const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  let html = '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
+  html += '<thead><tr><th style="text-align:left;">Task</th>';
+  for (const mod of m.models) {
+    html += `<th style="text-align:center;white-space:nowrap;" title="${esc(mod)}">`
+          + `${esc(_shortModel(mod))}</th>`;
+  }
+  html += "</tr></thead><tbody>";
+  const countDone = {}, countTried = {};
+  for (const mod of m.models) { countDone[mod] = 0; countTried[mod] = 0; }
+  for (const tid of m.tasks) {
+    html += `<tr><td class="mono" style="padding:2px 6px 2px 0;">${esc(tid)}</td>`;
+    for (const mod of m.models) {
+      const c = (m.rows[tid] || {})[mod];
+      if (c) { countTried[mod]++; if (c.ok) countDone[mod]++; }
+      html += `<td style="text-align:center;padding:2px 6px;">${cellHtml(c)}</td>`;
+    }
+    html += "</tr>";
+  }
+  // Summenzeile
+  html += '<tr style="border-top:1px solid var(--line);font-weight:600;">'
+        + '<td>Σ gelöst</td>';
+  for (const mod of m.models) {
+    const t = m.totals[mod];
+    html += `<td style="text-align:center;">${t.tasks_ok}/${m.tasks.length}`
+          + `<div style="color:var(--dim);font-weight:400;font-size:10px;">`
+          + `${t.tasks_tried} probiert · $${t.cost_usd.toFixed(2)}</div></td>`;
+  }
+  html += "</tr></tbody></table>";
+  box.innerHTML = html;
+}
 
 async function loadCampaigns() {
   const sel = document.getElementById("campaign-select");
@@ -706,6 +781,7 @@ document.addEventListener("DOMContentLoaded", () => {
     csel.addEventListener("change", () => {
       localStorage.setItem("bench_campaign", csel.value);
       syncCampaignSelectionToTasks();
+      renderCampaignScores(csel.value);
     });
   }
 });
@@ -1439,7 +1515,7 @@ document.getElementById("notes").addEventListener("input", notesChanged);
 pollAll();
 loadModels();
 loadExecutables();
-loadCampaigns();
+loadCampaigns().then(() => renderCampaignScores(currentCampaignId()));
 loadNotes();
 // Campaigns alle 30 s auffrischen (Drift-Anzeige aktuell halten)
 setInterval(loadCampaigns, 30000);
