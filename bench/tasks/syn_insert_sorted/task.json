@@ -1,0 +1,22 @@
+{
+  "task_id": "syn_insert_sorted",
+  "subject": "synthetic_medium",
+  "mode": "A",
+  "repo_url": "synthetic://synthetic_medium_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynInsertSorted_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_insert_sorted.ads"
+  ],
+  "suites": [
+    "synthetic_medium_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-hard] Insert in sortiertes Praefix: while+Loop_Variant, 4 Invarianten mit Loop_Entry, Post mit for-all/for-some. Schwer, Level 2.",
+  "protected_files": [
+    "syn_insert_sorted.ads"
+  ]
+}

@@ -1901,3 +1901,59 @@ dokumentiert — Start-Guard bleibt strict bis dahin.
 dashboard.log allein durch die eine kaputte Results-Datei. `/api/runs`
 tossed bei jedem Poll. Frontend zeigte deshalb zwar vermeintlich
 Aktuelles, aber Run-Historie war faktisch seit Tagen gerettet-haft.
+
+---
+
+## Synthetische Medium-Aufgaben (18.12.2026)
+
+Kickoff-Lauf des wöchentlichen KI-Aufgaben-Generators (Donnerstags-Slot
+vorziehend). Suite **`synthetic_medium_v1`**, 10 neue Tasks im Band
+"mittel bis schwer", alle nach TaskCI APPROVED (GRÜN + AMBER + teilweise ROT),
+Similarity max 0.231 (Threshold 0.7, kein Duplikat gegen basic_v1/upstream).
+
+**Designmix** (vom Autor gewählt): 3 mittel, 4 schwer, 3 sehr schwer.
+Mode A für 7 Tasks, Mode B (Prosa-Spec in spec.md, Ghost-Helper vorgegeben)
+für 3: syn_longest_run, syn_max_window, syn_stable_partition.
+
+| task_id | Mode | VC (GRÜN) | Wallclock (frisch) | Band | Beschreibung |
+|---|---|---|---|---|---|
+| syn_count_above | A | 15 | 2.1 s | mittel | Zählen über Schwellwert, Ghost Count_Above (rekursiv), 1 Loop-Invariante |
+| syn_rotate_left | A | 16 | 1.6 s | mittel | In-place Left-Rotate eines Teilarrays, Post mit forall-Quantor |
+| syn_ring_queue_push | A | 6 | 1.4 s | mittel | Ringpuffer Push/Pop, Slot_Type (0..7), if-then-else-Wraparound |
+| syn_binary_search | A | 30 | 2.9 s | schwer | Lower-Bound per Binaersuche, while + Loop_Variant, 4 Invarianten |
+| syn_insert_sorted | A | 37 | 3.6 s | schwer | Insert in sortiertes Praefix, while + Loop_Variant, 5 Invarianten |
+| syn_dedup_sorted | A | 25 | 2.0 s | schwer | In-place Dedup (Zweizeiger W/R), Loop_Entry-Invariante |
+| syn_max_prefix_ghost | A | 19 | 1.7 s | schwer | Maximum + Index mit 4 Invarianten, Ghost Max_Of |
+| syn_max_window | B | 30 | 2.8 s | schwer | 3er-Fenster-Maximum, funktionale Ghost-Spec Window_Max_Of |
+| syn_stable_partition | B | 23 | 2.1 s | schwer | Stabiles Partitionieren (Lomuto), Ghost Is_Partitioned |
+| syn_longest_run | B | 52 | 3.0 s | sehr schwer | Längster gleicher Lauf, 8 Invarianten, Has_Run-Ghost, Maximalitäts-Quantor |
+
+**VC-Zahl** = Total-Checks aus `gnatprove.out` (inkl. Pre/Post/Index/Overflow),
+**Wallclock** = frische Messung in frischem Workspace (kein Cache).
+
+### Lesson: Stub-Ghosts muessen die fixe Spezifikation respektieren
+
+AMBER-Check ("Stub nicht vollstaendig gruen") schlug bei 4 Tasks fehl, weil
+der Stub die Ghost-Funktion (z.B. `Is_Sorted := False`, `Count_Above := 0`)
+falsch definierte. Dann wird die Post *trivial* wahr (weil die Ghost-Definition
+aus dem Body ins Goal fliesst), statt unerfuellt → der Stub ist "gruen".
+Fix: Ghost-Body in `files/*.adb` identisch zur Loesung, nur die zu
+implementierende Prozedur bleibt leer (basic_sentinel-Muster).
+
+### Lesson: Pre-Is_Strict macht Dedup beweisbar
+
+`Dedup` mit Pre `Is_Strict (Data, Last)` + Post `Last <= Last'Old and then
+Is_Strict (Data, Last)`: der Erhalt der Striktheit folgt aus der Invariante
+`for all J in R .. Last => Data (J) = Data'Loop_Entry (J)` (die Loop_Entry-
+Bindung traegt die Sortiertheit der Vergleichsdaten).
+
+### Verworfene Designs (Solver-Fallen)
+
+- `syn_prefix_sum` (rekursive Ghost-Summe): Range-/Overflow-Check des `+`
+  in Natural-Subtyps, mehrfach umgebaut, am Solver-Limit gestrandet.
+- `syn_popcount_ghost` (Bits_Of-Rekursion): gleiches Muster.
+- `syn_merge_sorted` und `syn_two_sum`: quantorenlastige Post, Solver-Timeout
+  an den Index-Checks (93 VCs, 3 unproved). Verworfen zugunsten billigerer
+  Designs mit gleicher Beweisstruktur.
+- `syn_dedup_sorted`-Erstversuch mit `W = 0 or else Data (W) <= Data (R)`:
+  Zeitlimit; geloest durch die Loop_Entry-Invariante ueber den Restbereich.

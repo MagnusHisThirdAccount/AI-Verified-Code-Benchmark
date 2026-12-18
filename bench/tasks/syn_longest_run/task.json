@@ -1,0 +1,19 @@
+{
+  "task_id": "syn_longest_run",
+  "subject": "synthetic_medium",
+  "mode": "B",
+  "repo_url": "synthetic://synthetic_medium_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynLongestRun_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_longest_run.ads"
+  ],
+  "suites": [
+    "synthetic_medium_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-hard] Laengster gleicher Lauf: Zweizeiger-Scan, 8 Invarianten, Ghost Has_Run, Post mit Maximalitaets-Quantor. Level 2."
+}

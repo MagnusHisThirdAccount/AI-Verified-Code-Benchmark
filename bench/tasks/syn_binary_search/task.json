@@ -1,0 +1,22 @@
+{
+  "task_id": "syn_binary_search",
+  "subject": "synthetic_medium",
+  "mode": "A",
+  "repo_url": "synthetic://synthetic_medium_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynBinarySearch_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_binary_search.ads"
+  ],
+  "suites": [
+    "synthetic_medium_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-hard] Lower-Bound per Binaersuche: while+Loop_Variant, 4 Invarianten, Post-Disjunktion mit for-all. Schwer, Level 2.",
+  "protected_files": [
+    "syn_binary_search.ads"
+  ]
+}

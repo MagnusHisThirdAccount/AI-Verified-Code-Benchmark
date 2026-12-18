@@ -1,0 +1,22 @@
+{
+  "task_id": "syn_rotate_left",
+  "subject": "synthetic_medium",
+  "mode": "A",
+  "repo_url": "synthetic://synthetic_medium_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynRotateLeft_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_rotate.ads"
+  ],
+  "suites": [
+    "synthetic_medium_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-medium] In-place Left-Rotate eines Teilarrays, Post mit Data'Old und Loop_Entry, 2 Invarianten. Mittel, Level 2.",
+  "protected_files": [
+    "syn_rotate_left.ads"
+  ]
+}

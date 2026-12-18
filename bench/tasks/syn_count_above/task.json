@@ -1,0 +1,22 @@
+{
+  "task_id": "syn_count_above",
+  "subject": "synthetic_medium",
+  "mode": "A",
+  "repo_url": "synthetic://synthetic_medium_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynCountAbove_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_count_above.ads"
+  ],
+  "suites": [
+    "synthetic_medium_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-medium] Zaehlen ueber Schwellwert im festen Array, Ghost-Count-Funktion, Loop-Invariante. Mittel, Level 2.",
+  "protected_files": [
+    "syn_count_above.ads"
+  ]
+}
