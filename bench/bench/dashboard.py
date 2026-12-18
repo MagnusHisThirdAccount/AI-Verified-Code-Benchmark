@@ -108,9 +108,43 @@ _FALLBACK_MODELS = [
 
 
 
+def _with_lumo_models(base: list[dict]) -> list[dict]:
+    """Lumo-Modelle vorn anhaengen, wenn LUMO_API_KEY verfuegbar ist.
+
+    Idempotent (keine Duplikate), damit auch der Cache-Fallback stabil ist.
+    """
+    try:
+        from bench.agent.lumo_client import LUMO_MODELS, _lumo_api_key
+        if not _lumo_api_key():
+            return base
+    except Exception:
+        return base
+    have = {m["id"] for m in base}
+    return [m for m in LUMO_MODELS if m["id"] not in have] + base
+
+
+def _make_client(model: str):
+    """Waehlt den Client anhand der Modell-ID.
+
+    Lumo-IDs (lumo-*) -> LumoClient, alles andere -> OpenRouterClient.
+    Ein expliziter Praefix gibt es nicht: die Lumo-Modell-IDs sind
+    'lumo-lite' (ohne Provider-Slash), OpenRouter-IDs haben immer 'a/b'.
+    """
+    if model.startswith("lumo-"):
+        from bench.agent.lumo_client import LumoClient
+        return LumoClient()
+    from bench.agent.openrouter_client import OpenRouterClient
+    return OpenRouterClient()
+
+
 @app.get("/api/models")
 def models() -> list[dict]:
-    """Verfuegbare OpenRouter-Modelle (gecacht); Fallback auf Kurzliste."""
+    """Verfuegbare Modelle (OpenRouter + Lumo, gecacht); Fallback Kurzliste.
+
+    Lumo-Modelle stehen vorn (kleine eigene Liste, kein Remote-Call noetig)
+    und werden nur angeboten, wenn LUMO_API_KEY gesetzt ist (env oder
+    secrets.sh).
+    """
     if _MODEL_CACHE["list"] and time.time() - _MODEL_CACHE["ts"] < 3600:
         return _MODEL_CACHE["list"]
     try:
@@ -121,10 +155,11 @@ def models() -> list[dict]:
             out.append({"id": m["id"], "name": m.get("name", m["id"])})
         out.sort(key=lambda x: x["name"].lower())
         if out:
+            out = _with_lumo_models(out)
             _MODEL_CACHE.update(ts=time.time(), list=out)
         return out
     except Exception:
-        return _MODEL_CACHE["list"] or _FALLBACK_MODELS
+        return _with_lumo_models(_MODEL_CACHE["list"] or _FALLBACK_MODELS)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -387,7 +422,7 @@ def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
     )
     if campaign_id:
         cfg.campaign_id = campaign_id  # run_loop uebernimmt es in RunResult
-    client = OpenRouterClient()  # OPENROUTER_API_KEY aus env
+    client = _make_client(model)  # Lumo (lumo-*) oder OpenRouter
     run_loop(task, cfg, client)
 
 
