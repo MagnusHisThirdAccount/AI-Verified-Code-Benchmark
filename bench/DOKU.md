@@ -1852,3 +1852,52 @@ Ergebnissen ableiten statt a priori.
   (TaskCI live über alle 13, erwartet 15–40 min GNATprove).
   Log: `logs/freeze_tier_medium_v1.log`.
 - Tier 3: Suite-Name reserviert: `tier_heavy_v1` (noch keine Tasks drin).
+
+---
+
+
+## 17.12.2026 (I) — Incident: Stale-Run blockierte Dashboard-Start (Dashboard "hing")
+
+**Symptom (Magnus):** Dashboard zeigte einen laufenden Run, Start-/Enqueue
+nicht moeglich — haengender "Lauf".
+
+**Root Cause (Kette aus 3 Funden):**
+1. `state.json` frier auf Run `20261214_203100_json_escape_unescape_
+   claude-opus-5` in Phase `llm_call` ein, `updated_at` 14.12. 21:34.
+   Der Queue-Worker/Run-Thread starb hart (vermutlich Rechner- oder
+   Prozess-Kill mitten im OpenRouter-Call), bevor `_write_failed_result`
+   greifen konnte. Kein gnatprove-, kein LLM-Prozess aktiv, uvicorn
+   trottete nur noch Polls.
+2. Start-Guard `_start_or_enqueue()` wertet jede Phase ausser
+   `done/idle/starting` als "busy" → Startknopf dauerhaft blockiert.
+   DB passte dazu: 2 Runs mit `finished_at=''` (orphans), darunter der
+   genannte + `20261214_171404_hashmap_pool_get_claude-opus-5`.
+3. Seit dem 14.12. lief der uvicorn-Prozess ununterbrochen, WAEHREND
+   mehrere Backend-Module geaendert wurden (M15 skill_loader/loop,
+   M16 inccache, M17 jobs/Parallelisierung). Klassischer Stale-Server-
+   Fall aus der Lesson-Learned-Liste (30.11.).
+
+**Fix (Cleanup, kein Code-Change):**
+- Beide orphan-Runs in der DB mit `reason='crashed_stale_state_cleanup',
+  success=0, finished_at=jetzt` abgeschlossen (Datenverlust: keiner,
+  Run war faktisch tot seit 14.12.).
+- `state.json` manuell auf `phase=done, reason=crashed_stale_state_
+  cleanup` gesetzt (Guard akzeptiert Start wieder).
+- results/ bereinigt: `gruen_wallclock_2026-12-15.json` war ein ARRAY
+  statt Run-Dict und warf in `/api/runs` (Zeile 623) tausendfach
+  `AttributeError: 'list' object has no attribute 'get'` — Datei nach
+  `./gruen_wallclock_2026-12-15.json.relocated` verschoben (ist kein
+  Run-Result, sondern M14-Messreport).
+- uvicorn-Neustart (alte PID 35767 vom 14.12. gekillt, neu via
+  `bash -ic` fuer .bashrc-Sourcing laut Betriebsnotiz).
+
+**Systemische Lücke (noch offen):** Der Run-Worker hat keinen
+Stale-Detector: Hängt `state.json.updated_at` laenger als ein Schwell-
+wert (> einige Minuten ohne Fortschritt), sollte der Guard den Run als
+gesehen und freigeben. Nicht eingebaut, bewusst als offener Punkt
+dokumentiert — Start-Guard bleibt strict bis dahin.
+
+**Session-Log-Fund:** 1310 identische `AttributeError`-Tracebacks im
+dashboard.log allein durch die eine kaputte Results-Datei. `/api/runs`
+tossed bei jedem Poll. Frontend zeigte deshalb zwar vermeintlich
+Aktuelles, aber Run-Historie war faktisch seit Tagen gerettet-haft.

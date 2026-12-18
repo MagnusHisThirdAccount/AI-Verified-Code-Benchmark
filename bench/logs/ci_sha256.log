@@ -1,0 +1,5 @@
+✗ cryptolib_sha2_sha256: FAILED
+    - GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=1831, unproved=3, compile_ok=True)
+
+0/1 Tasks approved
+EXIT=1

@@ -1,0 +1,5 @@
+✗ cryptolib_mldsa_highbits: FAILED
+    - GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=990, unproved=1, compile_ok=True)
+
+0/1 Tasks approved
+EXIT=1

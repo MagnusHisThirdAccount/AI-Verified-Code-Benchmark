@@ -1,0 +1,8 @@
+Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/cryptolib_hmac_sha256
+  Closure (6): spark-crypto-hmac.adb spark-crypto-hmac.ads spark-crypto-sha2.adb spark-crypto-sha2.ads spark-crypto.ads spark.ads
+  Gestubbt: HMAC_SHA256 in spark-crypto-hmac.adb
+  TaskCI: failed
+    GRUEN : proved=2065 unproved=2
+    AMBER : unproved=4 no_checks=False
+    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=2065, unproved=2, compile_ok=True)
+EXIT=1
