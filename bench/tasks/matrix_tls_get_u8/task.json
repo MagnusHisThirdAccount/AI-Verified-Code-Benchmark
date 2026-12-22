@@ -1,0 +1,22 @@
+{
+  "task_id": "matrix_tls_get_u8",
+  "subject": "matrix",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/matrix",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-network-tls-wire.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "matrix_tls_get_u8.gpr",
+  "expected_stub_vcs": [
+    "spark-network-tls-wire.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Get_U8 aus matrix/src/spark-network-tls-wire.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}
