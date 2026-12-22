@@ -1,8 +1,0 @@
-Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/hashmap_pools_set
-  Closure (3): spark.ads pools.adb pools.ads
-  Gestubbt: Set in pools.adb
-  TaskCI: failed
-    GRUEN : proved=0 unproved=0
-    AMBER : unproved=0 no_checks=False
-    PROBLEM: GRUEN fehlgeschlagen: Referenzloesung nicht beweisbar (proved=0, unproved=0, compile_ok=False)
-    PROBLEM: AMBER fehlgeschlagen: Stub kompiliert nicht (vergessene Abhaengigkeit? kaputtes GPR?)

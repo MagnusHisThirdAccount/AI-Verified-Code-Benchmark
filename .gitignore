@@ -9,4 +9,7 @@ paper/
 */out/
 bench/secrets.sh
 bench/dashboard.log
+bench/logs/
+bench/*.log
+bench/cloudflared.log
 experimental-agentic-verified-software/

@@ -1,7 +1,0 @@
-Task geschnitten: /home/boehne/Schreibtisch/Masterprojekt/bench/tasks/pqc_codec_roundtrip
-  Closure (9): spark-crypto.ads spark.ads spark-certificates-codec_proofs.adb spark-certificates-codec_proofs.ads spark-certificates-der.adb spark-certificates-der.ads spark-certificates-writer.adb spark-certificates-writer.ads spark-certificates.ads
-  Gestubbt: Wrap_Read_Roundtrip in spark-certificates-codec_proofs.adb
-  TaskCI: failed
-    GRUEN : proved=282 unproved=0
-    AMBER : unproved=0 no_checks=False
-    PROBLEM: AMBER fehlgeschlagen: Stub ist bereits vollstaendig gruen (Aufgabe zu trivial oder falsch gestubbt)
