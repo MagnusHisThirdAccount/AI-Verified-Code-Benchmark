@@ -1,0 +1,22 @@
+{
+  "task_id": "ssh_transport_packets_decode",
+  "subject": "ssh_server",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/ssh_server",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "ssh-transport-packets.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "ssh_transport_packets_decode.gpr",
+  "expected_stub_vcs": [
+    "ssh-transport-packets.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Decode aus ssh_server/src/ssh-transport-packets.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

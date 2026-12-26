@@ -1,0 +1,22 @@
+{
+  "task_id": "ssh_types_encode_string",
+  "subject": "ssh_server",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/ssh_server",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "ssh-types.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "ssh_types_encode_string.gpr",
+  "expected_stub_vcs": [
+    "ssh-types.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Encode_String aus ssh_server/src/ssh-types.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}

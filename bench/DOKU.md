@@ -1957,3 +1957,113 @@ Bindung traegt die Sortiertheit der Vergleichsdaten).
   Designs mit gleicher Beweisstruktur.
 - `syn_dedup_sorted`-Erstversuch mit `W = 0 or else Data (W) <= Data (R)`:
   Zeitlimit; geloest durch die Loop_Entry-Invariante ueber den Restbereich.
+
+## Nachtwerkstatt-Schedule (23.12.2026, Lumo)
+
+Nächtliche Schedule-Tasks (00:00–08:00 Europe/Berlin) für die Nachtwerkstatt,
+eingerichtet über **Hermes-Cron** (`hermes cron list`, Store
+`~/.hermes/cron/jobs.json`, Ticker alle 60 s im Gateway-Prozess).
+
+- **Aufgaben als .md**: `~/Dokumente/Lumo/Nachtwerkstatt/aufgaben/` — Registry
+  `README.md` + `01-nachtwerkstatt-frei.md` (00:00), `02-research-agent.md` (01:30),
+  `03-orchestrator-agent.md` (03:00), `04-benchmark-agent.md` (04:30),
+  `05-aufraeum-agent.md` (06:00), `06-night-analyst.md` (07:15).
+- **Cron-Prompts sind nur Verweise** auf die Aufgaben-Dateien
+  (`--workdir ~/Dokumente/Lumo/Nachtwerkstatt`, `--timezone Europe/Berlin`,
+  `--deliver signal:+4917627622249`, `--catch-up off`).
+- Lauf-IDs: 00:00=6a813b9b084c, 01:30=7f9229335cb8, 03:00=4c53eb436c51,
+  04:30=0c05d02dc816, 06:00=cfa6a8155934, 07:15=6b69ff0db578.
+- Runbook (idempotent): `~/Dokumente/Lumo/Nachtwerkstatt/werkstatt_tools/nachtwerkstatt_setup.sh`.
+- **Regel fürs Benchmark-Projekt**: Der Benchmark-Agent-Lauf (04:30) darf nur
+  laufen, wenn kein Benchmark-Run aktiv ist (CPU-Last) — `pgrep -f gnatprove`;
+  keine Campaign-Freezes/`bench.db`-Schreibzugriffe parallel zu laufenden Runs.
+- Journal: `~/Dokumente/Lumo/Nachtwerkstatt/JOURNAL.md` (Abschnitt 23.12.2026).
+
+---
+
+## 25.12.2026 — Task-Finder + Campaign `upstream_v5`
+
+Nach dem 0/10-Ausgang der Authoring-Runden 3/4 (17.12.) neuer Ansatz:
+**statischer Task-Finder** `bench/bench/tasks/task_finder.py` (rein lesend,
+kein GNATprove) scannt Tobias' Upstream-Repo, bewertet jedes Subprogramm
+(Score 0–100: Contracts, Slicer-Tauglichkeit, Body, Closure-Größe, Pool/
+`_removed`-Inventar, funktionale Ähnlichkeit per Spec+Body-Jaccard) und
+filtert nach statischem Difficulty-Hinweis (`leicht/mittel/schwer` aus
+Body-Länge, Loop-Invarianten-Zahl, Post-Quantoren).
+
+- Scan: 781 Subprogramme, 167 „sauber"; JSON/CSV in `results/task_finder_*`
+- **6 neue Tasks** geschnitten, TaskCI-approved, Campaign **`upstream_v5`**
+  (frozen 25.12., FSF 16.1.0):
+  `ikev2_message_parse_payloads`, `matrix_https_dechunk`,
+  `matrix_https_parse_request`, `matrix_https_parse_response`,
+  `ssh_types_decode_string`, `ssh_types_encode_mpint`
+- 2 Schnittversuche nach `_removed/` dokumentiert:
+  `pqc_composite_base64_decode_gruen_unproved2` (GRÜN 2 unproved),
+  `cryptolib_aes_ctr_crypt_gruen_timeout_420s` (Timeout)
+- Testläufe `upstream_v5`: claude-opus-5.6 **6/6** gate_passed (je 1. Zyklus,
+  ~$0.74); muse-glimmer-1.5 ohne Skill **4/6** (2× max_cycles, ~$0.22) —
+  brauchbarer mittlerer Schwierigkeitsbereich
+- TaskCI-basierter Difficulty-Proxy verworfen (GNATprove-Zeiten explodieren
+  bei AMBER/Cache-Miss); statischer Filter im Finder umgesetzt
+
+**Details: `docs/task_finder.md`**
+
+---
+
+## 26.12.2026 — Bugfix `write_md_snapshot` (nacht_bench.py): Runs statt Zyklen
+
+`werkstatt_tools/nacht_bench.py` → `write_md_snapshot()` zählte die Spalte `Runs`
+mit `COUNT(*)` über `runs LEFT JOIN cycles` — dadurch standen dort die **Zyklenzahl**
+statt der Run-Anzahl (z. B. `qwen/qwen3-coder-next 37` statt 7; im Journal vom
+24.–26.12. mehrfach als „Snapshot-Bug“ gemeldet, bisher nur manuell umgangen).
+
+- Fix: `COUNT(*)` nur auf `runs`; Zyklen-, Kosten- und Token-Summen je Modell aus
+  Subqueries (`WHERE c.run_id IN (SELECT run_id FROM runs WHERE campaign_id=? AND model=?)`),
+  damit die Summen nicht über JOIN-Duplikate laufen.
+- Snapshot-Tabelle hat jetzt zusätzlich eine Spalte **`Zyklen`** (Runs, ok, ok%, Zyklen,
+  kosten$, tokens in, tokens out).
+- Verifiziert an `tier2_medium_v1`: opus 7/7 (7 Zyklen), muse 14/4 (65), nano 14/3 (74),
+  qwen-30b 7/1 (39), qwen-next 7/1 (37) — deckungsgleich mit der DB-Abfrage.
+- Datei-Backup vor der Änderung: `nacht_bench.py.bak-2026-12-26_0455`;
+  Snapshot-Backup der fehlerhaften Fassung: `results/stats_2026-12-26.md.bak-buggy-qwennext-0452`.
+
+---
+
+## 27.12.2026 — `upstream_v5` auf 14 Tasks erweitert (8 nachgeruestet)
+
+`upstream_v5` (6 Tasks, 25.12.) um 8 beim Task-Finder-Scan gefundene
+Kandidaten ergaenzt; alle TaskCI-approved (AMBER unproved=1), per
+`bench freeze upstream_v5 --strict` mit allen 14 Tasks neu eingefroren.
+Achtung Falle: `freeze_campaign` loescht `campaign_tasks` der Campaign und
+schreibt die uebergebene Liste neu — immer ALLE Tasks uebergeben.
+
+**Nachgeruestet (approved):**
+
+| Task | GRUEN | AMBER | Closure |
+|---|---|---|---|
+| `ssh_types_encode_string` | 163/0 | 1 | 3f/268L |
+| `ssh_types_encode_blob` | 163/0 | 1 | 3f/268L |
+| `ssh_transport_packets_encode` | 99/0 | 1 | 4f/138L |
+| `ssh_transport_packets_decode` | 99/0 | 1 | 4f/138L |
+| `matrix_https_server_build_response` | 215/0 | 1 | 9f/711L |
+| `ssh_transport_kex_encode_kexinit` | 259/0 | 1 | 6f/455L |
+| `matrix_https_client_build_request` | 261/0 | 1 | 9f/760L |
+| `matrix_https_client_build_get` | 261/0 | 1 | 9f/760L |
+
+**Verworfen (nach `tasks/_removed/`, mit Grund im Namen):**
+
+- AMBER trivial (Stub bereits vollstaendig gruen): `matrix_https_header_end`,
+  `ssh_channels_exec_run_command`, `json_numbers_parse`,
+  `pqc_name_constraints_subject_within`, `ikev2_message_add_payload`,
+  `ssh_transport_kex_negotiate`
+- GRUEN unproved (Referenzloesung nicht beweisbar): `pqc_base64_encode`
+  (unproved2, wie der decode-Zwilling), `pqc_x509_parse` (unproved1)
+
+**Lesson:** Kleine Bodies (15–30 Z.) mit starken Contracts sind oft
+schon durch den Stub gruen → AMBER trivial. Robuster sind Bodies ~45–70 Z.
+oder Aufgaben mit wirklich breiter Spezifikation. TaskCI-Erfolg pro Schnitt
+hier: 3/4, 1/3, 1/3, 2/2 nach Nachziehen.
+
+**Stand:** `upstream_v5` 14 Tasks (frozen 25.12., ergaenzt 27.12.) +
+`tier2_medium_v1` 7 = **21 mittlere Tasks** im Benchmark.
+Scripts/Logs: `results/slice_upstream_v5_addon{,2,3}.sh|.log`.

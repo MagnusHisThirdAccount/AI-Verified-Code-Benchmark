@@ -1,0 +1,20 @@
+{
+  "task_id": "matrix_tls_records_open",
+  "subject": "matrix",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/matrix",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-network-tls-records.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "matrix_tls_records_open.gpr",
+  "expected_stub_vcs": [],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Open aus matrix/src/spark-network-tls-records.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}
