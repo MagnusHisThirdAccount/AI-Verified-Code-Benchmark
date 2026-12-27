@@ -161,6 +161,7 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
             for p in sorted(ws.glob("*.ad[bs]"))
         }
         rec = CycleRecord(cycle=cycle, open_vcs=0, proved_vcs=0, wall_s=0.0)
+        blocks: dict = {}
 
         if client is not None:
             msgs = build_messages(task, files_content, feedback, cycle,
@@ -299,6 +300,11 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
             run.reason = "gate_passed"
             break
         feedback = gp.feedback_text(result)
+        if client is not None and not blocks:
+            feedback = ("HINWEIS: In deiner Antwort wurde kein Ada-Codeblock erkannt "
+                        "— der Workspace blieb unveraendert. Antworte mit einem "
+                        "Markdown-Codeblock ```ada ... ```, erste Zeile '-- file: "
+                        "<dateiname>'.\n\n" + feedback)
 
         # Kooperativer Stopp: Dashboard hat Stopp angefordert -> Run sauber
         # beenden (persistiert wie jeder andere finale Zustand).

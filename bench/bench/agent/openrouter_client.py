@@ -68,17 +68,28 @@ def extract_code_blocks(text: str) -> dict[str, str]:
     """
     blocks: dict[str, str] = {}
     pattern = re.compile(r"```(?:ada|adb|ads)?\s*\n(.*?)```", re.DOTALL)
-    marker_re = re.compile(r"--\s*file:\s*([\w.\-]+\.ad[sb])")
-    for match in pattern.finditer(text):
-        block = match.group(1)
-        markers = list(marker_re.finditer(block))
-        if not markers:
-            continue  # Block ohne Datei-Marker: ignorieren (nur Prosa/Erklaerung)
+    marker_re = re.compile(r"^--\s*file:\s*([\w.\-]+\.ad[sb])", re.MULTILINE)
+
+    def _split_on_markers(text_src: str, base: int = 0) -> dict[str, str]:
+        out: dict[str, str] = {}
+        markers = list(marker_re.finditer(text_src))
         for i, m in enumerate(markers):
             fname = m.group(1)
             start = m.end()
-            end = markers[i + 1].start() if i + 1 < len(markers) else len(block)
-            code = block[start:end].strip("\n")
-            # Letzten Block nicht an fuehrende Leerzeilen gegenben:
-            blocks[fname] = code
+            end = markers[i + 1].start() if i + 1 < len(markers) else len(text_src)
+            out[fname] = text_src[start:end].strip("\n")
+        return out
+
+    for match in pattern.finditer(text):
+        block = match.group(1)
+        if marker_re.search(block):
+            blocks.update(_split_on_markers(block))
+        # Block ohne Datei-Marker: ignorieren (nur Prosa/Erklaerung)
+
+    if not blocks:
+        # Fallback (Glimmer-Befund 27.12.): kleine Modelle liefern die Dateien
+        # haeufig OHNE Markdown-Fences, direkt mit '-- file: <name>' am
+        # Dateianfang. Frueher wurde so eine Antwort still verworfen ->
+        # Workspace unveraendert, proved-Zahl konstant ueber alle Zyklen.
+        blocks = _split_on_markers(text)
     return blocks
