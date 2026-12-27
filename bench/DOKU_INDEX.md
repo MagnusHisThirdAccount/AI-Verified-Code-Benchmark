@@ -1,6 +1,6 @@
 # DOKU-Index (auto-generiert)
 
-> Erzeugt am 2026-12-27 aus DOKU.md (2069 Zeilen, ~103 KB).
+> Erzeugt am 2026-12-27 aus DOKU.md (2111 Zeilen, ~105 KB).
 > DOKU.md NICHT komplett laden — gezielt mit read_file(offset=<Zeile>, limit=...) die
 > Abschnitte lesen, die die aktuelle Aufgabe betreffen.
 
@@ -127,6 +127,9 @@
   - 25.12.2026 — Task-Finder + Campaign `upstream_v5` — Zeile 1984
   - 26.12.2026 — Bugfix `write_md_snapshot` (nacht_bench.py): Runs statt Zyklen — Zeile 2013
   - 27.12.2026 — `upstream_v5` auf 14 Tasks erweitert (8 nachgeruestet) — Zeile 2032
+  - 27.12.2026 — Default-Temperatur 0.2 → 0.0 — Zeile 2073
+  - 27.12.2026 — Extractor-Fix + Tier-2-Neulauf Glimmer: 4/14 → 7/7 — Zeile 2084
+  - 27.12.2026 — Campaign `medium_combined_v1` (21 Tasks) — Zeile 2105
 
 # Verdichteter Projektstand (manuell gepflegt, kurz halten)
 
@@ -143,6 +146,7 @@
 - tier_heavy_v1: reserviert, leer
 - upstream_v5: 14 Upstream-Tasks (6 vom 25.12. + 8 nachgeruestet 27.12., TaskCI-approved, frozen); 21 mittlere Tasks gesamt mit tier2_medium_v1 (7), Details DOKU 27.12.2026
 - upstream_v3/v4: aeltere Campaigns
+- medium_combined_v1: 21 mittlere Tasks (tier2_medium_v1 + upstream_v5), frozen 27.12.
 
 ## Offene Punkte
 - Stale-Detector im Run-Worker fehlt (bewusst offen, 17.12.)

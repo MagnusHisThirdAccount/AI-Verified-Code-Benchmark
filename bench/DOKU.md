@@ -2099,3 +2099,13 @@ Neulauf muse-glimmer-1.5 auf tier2_medium_v1 (temp 0.0, skill=False):
 6/7 nach (a), 7/7 nach (a)+(b) (json_escape_unescape brauchte Repeat,
 da zuerst falsches Feedback). Verbleibender Model-Fehler war ein echter
 Ada-Syntaxfehler: `pragma Loop_Variant (Decrease => ...)` statt `Decreases`.
+
+---
+
+## 27.12.2026 — Campaign `medium_combined_v1` (21 Tasks)
+
+`tier2_medium_v1` (7) + `upstream_v5` (14) zu einer grossen Campaign
+zusammengefuehrt: **`medium_combined_v1`** — alle 21 Tasks per
+`freeze --strict` live TaskCI-geprueft und eingefroren (FSF 16.1.0).
+Task-Set = exakte Vereinigung der beiden alten Campaigns (keine Drift).
+Die alten Campaigns bleiben fuer die Run-Historie unveraendert bestehen.
