@@ -2108,4 +2108,5 @@ Ada-Syntaxfehler: `pragma Loop_Variant (Decrease => ...)` statt `Decreases`.
 zusammengefuehrt: **`medium_combined_v1`** — alle 21 Tasks per
 `freeze --strict` live TaskCI-geprueft und eingefroren (FSF 16.1.0).
 Task-Set = exakte Vereinigung der beiden alten Campaigns (keine Drift).
-Die alten Campaigns bleiben fuer die Run-Historie unveraendert bestehen.
+Die alten Campaigns bleiben fuer die Run-Historie bestehen und sind als
+`[ARCHIV 27.12.] ... — ersetzt durch medium_combined_v1` umbenannt.
