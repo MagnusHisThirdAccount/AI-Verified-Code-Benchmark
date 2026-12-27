@@ -157,8 +157,8 @@
                 font-size:12px;width:56px;text-align:right;">
   <label for="max-cycles-input" class="dim mono"
          style="color:var(--dim);font-size:11px;margin-left:-4px;user-select:none;">Zyklen</label>
-  <input id="temperature-input" type="number" min="0" max="2" step="0.1" value="0.2"
-         title="Temperatur fuer die LLM-Calls (0.0-2.0, Default 0.2)"
+  <input id="temperature-input" type="number" min="0" max="2" step="0.1" value="0"
+         title="Temperatur fuer die LLM-Calls (0.0-2.0, Default 0)"
          style="margin-left:12px;background:var(--panel);color:var(--fg);
                 border:1px solid var(--line);border-radius:6px;padding:4px 8px;
                 font-size:12px;width:56px;text-align:right;">
@@ -864,7 +864,7 @@ async function startBenchRun() {
     }
   }
   const campLine = campaignId ? campaignId : "ohne (normaler Run)";
-  if (!confirm(`Benchmark-Run(s) starten?\n\nModell:      ${model}\nTasks:       ${taskIds.join(", ")}\nCampaign:    ${campLine}\nMax-Zyklen:  ${maxCycles ?? "Task-Standard"}\nTemperatur:  ${temperature ?? "0.2 (Default)"}\nSkill:       ${skill ? "AN (ada-spark SKILL.md)" : "aus"}\n\n(Kostet echte API-Tokens via OpenRouter.)`))
+  if (!confirm(`Benchmark-Run(s) starten?\n\nModell:      ${model}\nTasks:       ${taskIds.join(", ")}\nCampaign:    ${campLine}\nMax-Zyklen:  ${maxCycles ?? "Task-Standard"}\nTemperatur:  ${temperature ?? "0 (Default)"}\nSkill:       ${skill ? "AN (ada-spark SKILL.md)" : "aus"}\n\n(Kostet echte API-Tokens via OpenRouter.)`))
     return;
   btn.disabled = true;
   btn.textContent = "⏳ startet…";

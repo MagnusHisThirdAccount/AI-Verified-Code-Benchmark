@@ -122,7 +122,7 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
     from datetime import datetime, timezone
 
     run = RunResult(
-        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{task.task_id}_{cfg.model.split('/')[-1]}_s{'1' if getattr(cfg, 'skill', False) else '0'}_t{getattr(cfg, 'temperature', 0.2):.2f}",
+        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{task.task_id}_{cfg.model.split('/')[-1]}_s{'1' if getattr(cfg, 'skill', False) else '0'}_t{getattr(cfg, 'temperature', 0.0):.2f}",
         task_id=task.task_id,
         model=cfg.model,
         started_at=datetime.now(timezone.utc).isoformat(),

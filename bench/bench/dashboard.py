@@ -374,10 +374,10 @@ def _extract_max_cycles(body: dict) -> int | None:
 
 
 def _extract_skill_temperature(body: dict) -> tuple[bool, float | None]:
-    """M15: skill (bool, Default False) + temperature (0.0-2.0, Default 0.2)."""
+    """M15: skill (bool, Default False) + temperature (0.0-2.0, Default 0.0)."""
     skill = bool(body.get("skill", False))
     temp_raw = body.get("temperature")
-    temperature: float | None = None  # None = RunConfig-Default (0.2)
+    temperature: float | None = None  # None = RunConfig-Default (0.0)
     if temp_raw is not None and (not isinstance(temp_raw, str) or temp_raw.strip()):
         try:
             temperature = float(temp_raw)
@@ -416,7 +416,7 @@ def _run_benchmark(task_id: str, model: str, max_cycles: int | None = None,
     cfg = RunConfig(
         model=model,
         workspace_root=_Path("/tmp/bench_ws"),
-        temperature=0.2 if temperature is None else temperature,
+        temperature=0.0 if temperature is None else temperature,
         max_tokens=8192,
         skill=bool(skill),
     )

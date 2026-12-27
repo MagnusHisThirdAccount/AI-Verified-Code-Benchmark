@@ -2067,3 +2067,14 @@ hier: 3/4, 1/3, 1/3, 2/2 nach Nachziehen.
 **Stand:** `upstream_v5` 14 Tasks (frozen 25.12., ergaenzt 27.12.) +
 `tier2_medium_v1` 7 = **21 mittlere Tasks** im Benchmark.
 Scripts/Logs: `results/slice_upstream_v5_addon{,2,3}.sh|.log`.
+
+---
+
+## 27.12.2026 — Default-Temperatur 0.2 → 0.0
+
+Auf Wunsch: Benchmark-Runs standardmaessig deterministisch.
+Geaendert: `RunConfig.temperature` (result.py), Default in
+`OpenRouterClient.complete`/`LumoClient.complete`, `_run_benchmark`
+(dashboard.py), UI-Feld `#temperature-input` + Confirm-Text (dashboard.html),
+run_id-Fallback in loop.py. Laufender Dashboard-Prozess muss neu gestartet
+werden, damit die Python-Defaults greifen.

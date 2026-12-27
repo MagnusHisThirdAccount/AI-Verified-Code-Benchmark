@@ -10,7 +10,7 @@ from pathlib import Path
 @dataclass
 class RunConfig:
     model: str
-    temperature: float = 0.2
+    temperature: float = 0.0
     max_tokens: int = 8192
     workspace_root: Path = Path("/tmp/bench_ws")
     gnatprove_level: int = 2

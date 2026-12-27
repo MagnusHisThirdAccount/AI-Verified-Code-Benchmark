@@ -62,7 +62,7 @@ class LumoClient:
         self,
         messages: list[dict],
         model: str,
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         max_tokens: int = 8192,
     ) -> tuple[str, dict]:
         payload = {
