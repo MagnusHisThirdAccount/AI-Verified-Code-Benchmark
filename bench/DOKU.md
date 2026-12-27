@@ -2078,3 +2078,24 @@ Geaendert: `RunConfig.temperature` (result.py), Default in
 (dashboard.py), UI-Feld `#temperature-input` + Confirm-Text (dashboard.html),
 run_id-Fallback in loop.py. Laufender Dashboard-Prozess muss neu gestartet
 werden, damit die Python-Defaults greifen.
+
+---
+
+## 27.12.2026 — Extractor-Fix + Tier-2-Neulauf Glimmer: 4/14 → 7/7
+
+Befund beim Vergleich Glimmer auf tier2_medium_v1 (4/14) vs upstream_v5
+(9/14): Haupt-Ursache war kein Modellproblem, sondern Harness.
+(a) `extract_code_blocks` akzeptierte nur ```-Fences; Glimmer lieferte
+Antworten ohne Fences (`-- file: name.adb` direkt) -> Workspace blieb
+unveraendert, proved-Zahl konstant ueber alle Zyklen, max_cycles.
+Fallback-Parser fuer Marker ohne Fences + Feedback-Hinweis „kein
+Ada-Codeblock erkannt" eingebaut (loop.py).
+(b) `classify()` erkannte GNATprove-Meldungen „aspect ... has been proved,
+subprogram will terminate" nicht als proved; echte GNAT-Fehler
+(`error: expect name "Decreases"`) wurden bei Cache-proved>0 nicht als
+Compile-Fehler gewertet -> irrefuehrendes Feedback.
+
+Neulauf muse-glimmer-1.5 auf tier2_medium_v1 (temp 0.0, skill=False):
+6/7 nach (a), 7/7 nach (a)+(b) (json_escape_unescape brauchte Repeat,
+da zuerst falsches Feedback). Verbleibender Model-Fehler war ein echter
+Ada-Syntaxfehler: `pragma Loop_Variant (Decrease => ...)` statt `Decreases`.

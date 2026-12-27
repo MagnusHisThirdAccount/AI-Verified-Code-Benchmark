@@ -78,7 +78,10 @@ def classify(msg: str) -> str:
     m = msg.strip()
     if "might fail" in m or "cannot prove" in m or "failed" in m:
         return "unproved"
-    if m.endswith("proved"):
+    if m.endswith("proved") or "has been proved" in m:
+        # GNATprove 16.1: "aspect Always_Terminates on X has been proved,
+        # subprogram will terminate" — endet nicht auf "proved", ist aber
+        # ein bewiesener Check (vorher faelschlich als Feedback gelistet).
         return "proved"
     return "other"  # z.B. Flow-Warnings
 
@@ -145,15 +148,12 @@ def run_gnatprove(
         elif kind == "unproved":
             res.unproved += 1
 
-    if COMPILE_ERROR_RE.search(out) and "should be" not in out:
-        # "error: aspect Post should be..." ist ein echter Fehler,
-        # aber "evidently"-lose Compilefehler sehen so aus - wir markieren hart:
-        pass
-    if re.search(r"error:", out):
-        # GNATprove meldet Compile-/Aspect-Fehler mit "error:"
-        # Nur als compile-Ok=false werten, wenn kein einziger Check bewiesen wurde
-        if res.proved == 0 and "error" in out:
-            res.compile_ok = False
+    # Echte GNAT-/GNATprove-Fehler sind Compile-Fehler — auch wenn der
+    # inkrementelle Cache noch proved-Zahlen liefert (Fall json_escape_unescape
+    # 27.12.: Modell schrieb pragma Loop_Variant(Decrease => ...) statt
+    # Decreases, gnatprove: error during generation of Global contracts).
+    if re.search(r"(?m)^\s*error:", out) or "gnatprove: error" in out:
+        res.compile_ok = False
 
     return res
 
