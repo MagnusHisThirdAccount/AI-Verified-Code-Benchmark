@@ -28,6 +28,22 @@ GNATPROVE_DEFAULT = str(
     Path.home() / "tools/gnatprove-install/gnatprove_16.1.0_82528bef/bin/gnatprove"
 )
 
+# GNATprove-eigener VC-Cache (--memcached-server=file:<dir>). Liegt ausserhalb
+# der Workspaces, damit er das out/-Wipe (fresh=True) ueberlebt UND von
+# GRUEN- und AMBER-Lauf (TaskCI) sowie von Zyklen/Tasks derselben Closure
+# gemeinsam genutzt wird. Cache-Key ist der VC-Inhalt (why3), d. h. geaenderte
+# VCs werden immer frisch bewiesen. Unterordner pro Toolchain-Binary, damit ein
+# gnatprove-Upgrade alte Eintraege nicht weiterverwendet.
+VC_CACHE_ROOT = Path(__file__).resolve().parents[2] / "results" / "gnatprove_vc_cache"
+
+
+def _vc_cache_dir() -> Path:
+    gp_bin = Path(find_gnatprove()).resolve()
+    st = gp_bin.stat()
+    d = VC_CACHE_ROOT / f"{gp_bin.name}-{st.st_size}-{int(st.st_mtime)}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
 # Meldung + Pfeil-Ziel in Folgeweiter (DOTALL ueber zwei Zeilen)
 ENTRY_RE = re.compile(
     r"^\s*(?P<severity>info|low|medium|high):\s+(?P<msg>[^\n]+)\n"
@@ -94,12 +110,15 @@ def run_gnatprove(
     jobs: int = 16,
     timeout_s: int = 1800,
     fresh: bool = True,
+    vc_cache: bool = True,
 ) -> ProveResult:
     """GNATprove ausfuehren.
 
     fresh=True (Default): GNATprove-Output/Cache im Object_Dir loeschen,
     damit garantiert frisch bewiesen wird (kein stale Feedback im Loop).
-    Kosten: Neubeweis statt Cache-Hit; bei Feingate-Szene vertretbar.
+    Der VC-Cache (vc_cache=True, Default) liegt ausserhalb des Workspace und
+    bleibt davon unberuehrt: unveraenderte VCs kommen aus results/gnatprove_vc_cache,
+    geaenderte werden frisch bewiesen (Key = VC-Inhalt).
     """
     cmd = [find_gnatprove()]
     if gpr:
@@ -109,6 +128,11 @@ def run_gnatprove(
     else:
         raise ValueError("entweder gpr oder files angeben")
     cmd += [f"--level={level}", f"-j{jobs}", "--report=all"]
+    if vc_cache:
+        try:
+            cmd += [f"--memcached-server=file:{_vc_cache_dir()}"]
+        except OSError:
+            pass  # Cache nicht verfuegbar -> normaler Lauf, nie Fehler
 
     if fresh:
         out_dir = workdir / "out"
