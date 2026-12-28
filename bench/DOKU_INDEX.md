@@ -1,6 +1,6 @@
 # DOKU-Index (auto-generiert)
 
-> Erzeugt am 2026-12-27 aus DOKU.md (2111 Zeilen, ~105 KB).
+> Erzeugt am 2026-12-28 aus DOKU.md (2167 Zeilen, ~108 KB).
 > DOKU.md NICHT komplett laden — gezielt mit read_file(offset=<Zeile>, limit=...) die
 > Abschnitte lesen, die die aktuelle Aufgabe betreffen.
 
@@ -130,6 +130,7 @@
   - 27.12.2026 — Default-Temperatur 0.2 → 0.0 — Zeile 2073
   - 27.12.2026 — Extractor-Fix + Tier-2-Neulauf Glimmer: 4/14 → 7/7 — Zeile 2084
   - 27.12.2026 — Campaign `medium_combined_v1` (21 Tasks) — Zeile 2105
+  - 28.12.2026 — Schwer-Kandidaten fuer `tier3_hard_v1` + GNATprove-VC-Cache — Zeile 2116
 
 # Verdichteter Projektstand (manuell gepflegt, kurz halten)
 
@@ -138,6 +139,7 @@
 - Paper-Basis: 'The Prover Is the Judge' (arXiv 2607.14340), PDF in ../paper/
 - Dashboard: FastAPI + Vanilla-JS, http://127.0.0.1:8420, Start siehe DOKU.md Abschnitt 'Start / Betrieb' (Zeile 30)
 - Smoke-Tests: PYTHONPATH=. .venv/bin/python examples/toy_spark/smoke_test.py
+- Caches (28.12.): M14 provecache (results/ci_cache, TaskCI) + M16 inccache (results/inc_cache, per Datei) + GNATprove VC-Cache (--memcached-server, results/gnatprove_vc_cache) — alle aktiv
 
 ## Suiten/Campaigns (Stand 25.12.2026)
 - basic_v1: 9 einfache Tasks (Tier 1), frozen 16.12.
@@ -147,6 +149,7 @@
 - upstream_v5: 14 Upstream-Tasks (6 vom 25.12. + 8 nachgeruestet 27.12., TaskCI-approved, frozen); 21 mittlere Tasks gesamt mit tier2_medium_v1 (7), Details DOKU 27.12.2026
 - upstream_v3/v4: aeltere Campaigns
 - medium_combined_v1: 21 mittlere Tasks (tier2_medium_v1 + upstream_v5), frozen 27.12.
+- tier3_hard_v1: 4 schwere Tasks, frozen 16.12., bislang 0 Runs; 3 neue Schwer-Kandidaten am 28.12. an TaskCI gescheitert (aes_gcm unproved1, parse_client_hello + hashmap_maps_remove AMBER trivial)
 
 ## Offene Punkte
 - Stale-Detector im Run-Worker fehlt (bewusst offen, 17.12.)
@@ -154,6 +157,7 @@
 - Nachmessung pqc_writer_append + ssh_vault_fill_v2 (Tier 2)
 - Smoke-Run llama3.2:3b wartet auf Review durch Magnus
 - Task-Finder: statischer Difficulty-Hinweis (leicht/mittel/schwer) im Finder, s. docs/task_finder.md
+- GNATprove: --timeout pro VC + AMBER-zuerst in verify_task vorgeschlagen, nicht umgesetzt; VC-Cache-Parallelitaet ungetestet
 
 ## Regeneration des Ueberschriften-Teils
 Alle '^#{1,3} '-Zeilen von DOKU.md mit Zeilennummern in DOKU_INDEX.md schreiben (gleiche Struktur wie oben).

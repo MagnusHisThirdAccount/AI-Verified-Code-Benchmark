@@ -2110,3 +2110,58 @@ zusammengefuehrt: **`medium_combined_v1`** — alle 21 Tasks per
 Task-Set = exakte Vereinigung der beiden alten Campaigns (keine Drift).
 Die alten Campaigns bleiben fuer die Run-Historie bestehen und sind als
 `[ARCHIV 27.12.] ... — ersetzt durch medium_combined_v1` umbenannt.
+
+---
+
+## 28.12.2026 — Schwer-Kandidaten fuer `tier3_hard_v1` + GNATprove-VC-Cache
+
+**Vorschlag 3 schwere Tasks (aus `task_finder_schwer_2026-12-26.json`,
+Body, Closure, Score):** `crypto_aes_gcm_decrypt` (71 Z., 10f/1773 L, 93),
+`matrix_tls_parse_client_hello` (127 Z., 9f/1866 L, 73),
+`hashmap_maps_remove` (188 Z., 5f/3334 L, 78). Sequenziell geschnitten
+(`results/slice_tier3_addon.sh|.log`) — **alle 3 an TaskCI gescheitert**:
+
+- `crypto_aes_gcm_decrypt`: GRUEN proved=1321 unproved=1 nach ~21 Min
+  (Referenzloesung nicht komplett beweisbar; 69 Proof-Tasks, quantifizierte
+  AES-GCM-Modell-Lemmata, ~11 Min pro vollem Lauf) -> `_removed/..._gruen_unproved1`
+- `matrix_tls_parse_client_hello`: GRUEN 838/0 in 3 Min OK, aber AMBER
+  „Stub schon vollstaendig gruen" -> `_removed/..._amber_stub_schon_gruen_trivial`
+- `hashmap_maps_remove`: erst sparklib-Whitelist + `spark.ads`-Duplikat
+  gefixt (Rezept im Skill), dann GRUEN OK, aber AMBER ebenfalls trivial
+  -> `_removed/..._amber_stub_schon_gruen_trivial`
+
+**Befund zu den 4 bestehenden `tier3_hard_v1`-Tasks:** nicht Beweiszeit,
+sondern VC-Zahl (168–451 VCs) war Auswahlkriterium; GRUEN-Wanduhr 25–47 s
+(`gruen_wallclock_2026-12-15.json.relocated`), neue Body-Zeilen 9–11
+(ausser `json_writer_write` 138). `tier3_hard_v1` hat bislang null Runs.
+
+**Cache-Bestand (Recherche):** M16 `bench/tasks/inccache.py` (per Datei,
+`results/inc_cache/<task_id>/`, nur gruene Resultate, Key = Toolchain+GPR+
+Level+Jobs+.ads-Digest+Dateiinhalt) ist im Loop aktiv; Messung `medium_combined_v1`
+Glimmer: 457 Cache-Hits vs. 121 frisch bewiesene Dateien (~79 %). M14
+`bench/tasks/provecache.py` (`results/ci_cache/`, Workspace-Fingerprint+Level+
+Toolchain) macht wiederholte TaskCI-Laeufe instant.
+
+**Neu: GNATprove-VC-Cache in `bench/verify/gnatprove.py` (Commit 821df47).**
+`run_gnatprove` haengt standardmaessig `--memcached-server=file:<bench>/
+results/gnatprove_vc_cache/<toolchain-id>` an (`vc_cache=True`; Verzeichnis
+wird angelegt — sonst bricht gnatprove mit „file caching: no such directory"
+ab; Unterordner pro gnatprove-Binary, damit Upgrades nichts Altes erben).
+Greift automatisch fuer TaskCI (`ci._prove`) und Loop (`inccache._prove_one`);
+Key = VC-Inhalt (why3), d. h. geaenderte VCs werden immer frisch bewiesen.
+Messung `matrix_tls_get_u16` GRUEN: 8,95 s kalt -> 0,78 s warm (11x);
+`matrix_tls_put_u24` mit Cache der Schwester-Closure: 25,2 s -> 0,76 s.
+Cache 4,4 MB, liegt in gitignored `results/`. Alle drei Cache-Ebenen bleiben
+nebeneinander: ci_cache ueberspringt den Prozess, inc_cache unveraenderte
+Dateien, VC-Cache die uebrigen VCs (geaenderte Datei, GRUEN->AMBER, Tasks mit
+gleicher Closure). Offen: Parallelitaet (bis 4 Threads in inccache teilen den
+VC-Cache-Ordner) ungetestet; `--timeout` pro VC und „AMBER zuerst" in
+`verify_task` weiter offen.
+
+**Familien-Analyse:** `results/task_families.py` (gitignored, noch nicht in
+`bench/tools`) gruppiert Tasks/Kandidaten per Projekt+Domain, parst Fehlergruende
+aus `_removed`-Namen und listet offene Finder-Kandidaten. Befund: matrix/tls
+10 approved / 12 removed (viele Duplikate, 2 Timeouts), pqc/base64 0/2
+(unproved) meiden, crypto 2/7; uebrige schwere Kandidaten sind fast nur
+crypto-lib mit Closure 2–4,6k L (x25519 2584, curve25519_pack 2030,
+aes_bs_crypt 4471, ed25519_sign 4635; Rest >5k = Timeout-Risiko).
