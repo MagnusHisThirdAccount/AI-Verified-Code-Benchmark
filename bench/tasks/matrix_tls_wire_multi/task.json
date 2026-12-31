@@ -1,0 +1,22 @@
+{
+  "task_id": "matrix_tls_wire_multi",
+  "subject": "matrix",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/matrix",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-network-tls-wire.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "matrix_tls_wire_multi.gpr",
+  "expected_stub_vcs": [
+    "spark-network-tls-wire.ads"
+  ],
+  "suites": [
+    "frontier_v1"
+  ],
+  "max_cycles": 10,
+  "description": "SPARK.Network.TLS.Wire (matrix/src/spark-network-tls-wire.ads): alle 15 oeffentlichen Prozeduren (Get_U8..Get_Span, Skip, Put_U8..Put_Bytes, Poke_U8..Poke_U24) sind gestubbt und muessen als Bodies wiederhergestellt werden, bis GNATprove ohne unproved Checks durchlaeuft. Multi-Stub-Task (~100 Zeilen, Big-Endian-TLS-Wire-Codec)."
+}

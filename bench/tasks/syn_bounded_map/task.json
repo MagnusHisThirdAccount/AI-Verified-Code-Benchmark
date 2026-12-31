@@ -1,0 +1,19 @@
+{
+  "task_id": "syn_bounded_map",
+  "subject": "synthetic_frontier",
+  "mode": "B",
+  "repo_url": "synthetic://frontier_v1",
+  "gates": [
+    "prove"
+  ],
+  "gpr": "SynBoundedMap_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": [
+    "syn_bounded_map.ads"
+  ],
+  "suites": [
+    "frontier_v1"
+  ],
+  "max_cycles": 10,
+  "description": "[syn-frontier] Gebundene Map (Max 8): Zustand Slots+Len, Ghost-Modell Unique/Has_Key/Value_Of, 4 interdependente Operationen Clear/Fetch/Insert/Delete mit unbedingten Postconditions (forall-Erhaltung). Level 2."
+}
