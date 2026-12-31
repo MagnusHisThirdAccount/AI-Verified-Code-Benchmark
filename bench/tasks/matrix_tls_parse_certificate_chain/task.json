@@ -1,0 +1,22 @@
+{
+  "task_id": "matrix_tls_parse_certificate_chain",
+  "subject": "matrix",
+  "mode": "A",
+  "repo_url": "/home/boehne/Schreibtisch/Masterprojekt/experimental-agentic-verified-software/matrix",
+  "upstream_commit": "abc5a47",
+  "protected_files": [
+    "spark-network-tls-handshake.ads"
+  ],
+  "gates": [
+    "prove"
+  ],
+  "gpr": "matrix_tls_parse_certificate_chain.gpr",
+  "expected_stub_vcs": [
+    "spark-network-tls-handshake.ads"
+  ],
+  "suites": [
+    "upstream_v3"
+  ],
+  "max_cycles": 10,
+  "description": "Parse_Certificate_Chain aus matrix/src/spark-network-tls-handshake.ads: Body wiederherstellen, bis GNATprove ohne unproved Checks durchlaeuft. Spec (Tobias, abc5a47) ist ground truth."
+}
