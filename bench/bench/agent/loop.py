@@ -237,6 +237,24 @@ def run_loop(task, cfg, client: OpenRouterClient | None) -> object:
             f"{m['file']}:{m['line']}:{m['col']}: {m['message']}"
             for m in result.messages if not m['proved']
         ]
+        # M17: Fehlerbild pro Zyklus kategorisieren (Syntax/Compile vs.
+        # Termination vs. Invariante vs. Post vs. Rest) — fuer Difficulty-
+        # Kalibrierung: ein Glimmer-Fail durch Compile ist etwas anderes als
+        # ein Fail durch offene Beweispflichten.
+        rec.compile_ok = result.compile_ok
+        for m in result.messages:
+            if m.get("proved"):
+                continue
+            msg = str(m.get("message", "")).lower()
+            if ("always_terminates" in msg or "terminat" in msg
+                    or "loop variant" in msg):
+                rec.unproved_termination += 1
+            elif "loop invariant" in msg:
+                rec.unproved_invariant += 1
+            elif "postcondition" in msg:
+                rec.unproved_post += 1
+            else:
+                rec.unproved_other += 1
         run.cycles.append(rec)
         db.record_cycle(run, rec)
         _publish_state(run, task, "gate", extra={"unproved_list": [

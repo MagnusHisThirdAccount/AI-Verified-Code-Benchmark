@@ -33,6 +33,11 @@ class CycleRecord:
     gnatprove_wall_s: float = 0.0       # Dauer des GNATprove-Laufs in diesem Zyklus
     cache_hits: int = 0                 # M16: aus Cache übernommene Dateien
     fresh_files: int = 0                # M16: frisch bewiesene Dateien
+    compile_ok: bool | None = None      # M17: kompilierte der Zyklus?
+    unproved_termination: int = 0       # M17: Always_Terminates / Loop_Variant
+    unproved_invariant: int = 0         # M17: Loop_Invariant
+    unproved_post: int = 0              # M17: Postconditions
+    unproved_other: int = 0             # M17: alles andere (AoRTE, Pre usw.)
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0

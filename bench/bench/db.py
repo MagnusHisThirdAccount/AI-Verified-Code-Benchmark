@@ -370,8 +370,10 @@ def record_cycle(run, rec) -> None:
                    (run_id, cycle, open_vcs, proved_vcs, wall_s,
                     tokens_in, tokens_out, cost_usd, tampered, error,
                     llm_output, unproved_list, llm_wall_s, gnatprove_wall_s,
-                    oracle, oracle_feedback, cache_hits, fresh_files)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    oracle, oracle_feedback, cache_hits, fresh_files,
+                    compile_ok, unproved_termination, unproved_invariant,
+                    unproved_post, unproved_other)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(run_id, cycle) DO UPDATE SET
                      open_vcs=excluded.open_vcs, proved_vcs=excluded.proved_vcs,
                      wall_s=excluded.wall_s, cost_usd=excluded.cost_usd,
@@ -382,7 +384,12 @@ def record_cycle(run, rec) -> None:
                      oracle=excluded.oracle,
                      oracle_feedback=excluded.oracle_feedback,
                      cache_hits=excluded.cache_hits,
-                     fresh_files=excluded.fresh_files""",
+                     fresh_files=excluded.fresh_files,
+                     compile_ok=excluded.compile_ok,
+                     unproved_termination=excluded.unproved_termination,
+                     unproved_invariant=excluded.unproved_invariant,
+                     unproved_post=excluded.unproved_post,
+                     unproved_other=excluded.unproved_other""",
                 (run.run_id, rec.cycle, rec.open_vcs, rec.proved_vcs, rec.wall_s,
                  rec.tokens_in, rec.tokens_out, rec.cost_usd,
                  1 if rec.tampered else 0, rec.error,
@@ -390,7 +397,10 @@ def record_cycle(run, rec) -> None:
                  json.dumps(rec.unproved_list, ensure_ascii=False)
                  if rec.unproved_list else None,
                  rec.llm_wall_s, rec.gnatprove_wall_s, rec.oracle,
-                 rec.oracle_feedback, rec.cache_hits, rec.fresh_files),
+                 rec.oracle_feedback, rec.cache_hits, rec.fresh_files,
+                 None if rec.compile_ok is None else (1 if rec.compile_ok else 0),
+                 rec.unproved_termination, rec.unproved_invariant,
+                 rec.unproved_post, rec.unproved_other),
             )
     except sqlite3.Error:
         pass
