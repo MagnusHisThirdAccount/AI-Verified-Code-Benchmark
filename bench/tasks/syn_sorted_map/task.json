@@ -1,0 +1,13 @@
+{
+  "task_id": "syn_sorted_map",
+  "subject": "synthetic_frontier",
+  "mode": "B",
+  "repo_url": "synthetic://frontier_v1",
+  "gates": ["prove"],
+  "gpr": "SynSortedMap_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": ["syn_sorted_map.ads"],
+  "suites": ["frontier_v1"],
+  "max_cycles": 10,
+  "description": "[syn-frontier] Sortierte Slot-Map (Max 8, Keys 1..16): globales Sorted-Praedikat, Ghost Sorted/Has_Key/Value_Of, 4 Operationen Clear/Fetch/Insert/Delete mit Shifting und unbedingten Postconditions (Sortier-, Frame- und Wert-Erhaltung). Level 2."
+}

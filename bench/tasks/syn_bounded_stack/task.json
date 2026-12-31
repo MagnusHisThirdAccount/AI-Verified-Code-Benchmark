@@ -1,0 +1,13 @@
+{
+  "task_id": "syn_bounded_stack",
+  "subject": "synthetic_frontier",
+  "mode": "B",
+  "repo_url": "synthetic://frontier_v1",
+  "gates": ["prove"],
+  "gpr": "SynBoundedStack_Proj.gpr",
+  "prove_level": 2,
+  "expected_stub_vcs": ["syn_bounded_stack.ads"],
+  "suites": ["frontier_v1"],
+  "max_cycles": 10,
+  "description": "[syn-frontier] Gebundener Stapel (Max 8): Zustand Data+Depth, Ghost Contains mit Werte-Quantor, 4 Operationen Clear/Push/Pop/Peek mit unbedingten Postconditions (forall-Erhaltung). Leichter Einstieg. Level 2."
+}
